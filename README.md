@@ -78,10 +78,42 @@ uses Python 3.12 and works without a compiler. For the C++ backend, install the
 |---|---|
 | View the board on the camera computer | `uv run poe live --preset vr` |
 | Open the viewer on another device | `uv run poe serve --preset vr`, then open the printed address from the same network |
-| Select a different camera | Add `--source 1` or part of its name, such as `--source realsense` |
+| Use another camera | See [Choose the camera](#choose-the-camera) |
 | Play a recording | Add `--source clip.mp4` |
 | Use a measured board | Add its width and height in centimetres, such as `--board 180x120` |
 | Try sample scenes without a camera | `uv run poe runs-demo` writes the report to `logs/demo/runs.md` |
+
+### Choose the camera
+
+`uv run calypso info` lists the connected cameras with their numbers and names.
+Without `--source`, Calypso uses camera 0.
+
+| Camera | Command |
+|---|---|
+| Built-in laptop camera | `uv run poe live --preset vr --source macbook`, or `--source 0` |
+| External USB camera | `uv run poe live --preset vr --source 1`, or part of its name |
+| Intel RealSense (colour picture) | `uv run poe live --preset vr --source realsense` |
+| Phone or network camera | `uv run poe live --preset vr --source http://ADDRESS`, with the address shown by the camera app |
+
+The same option works with `poe serve` and `poe vr`. A name is safer than a number, because
+numbers can change when a camera is plugged in.
+
+To change the camera while Calypso is running, start it with `poe serve`, open
+`http://localhost:8000` on the camera computer and pick one from the camera menu. The menu
+appears when more than one camera is connected. On Windows, `Start-Calypso.cmd` lists the
+cameras and asks for a number.
+
+### Calibrate the lens
+
+Calibration is optional. It removes lens distortion and makes the viewing angle accurate.
+
+1. Print [Calypso-A4.pdf](docs/Calypso-A4.pdf) at 100% and fix it to something flat.
+2. Press `l` in the camera window, then Enter.
+3. Copy each position shown on the screen and press Enter to capture it. Press `f` after
+   the last one.
+
+The result is saved for that camera and picture size. Calibrate each camera once.
+[All calibration steps](docs/GUIDE.md#lens-calibration)
 
 ### Keyboard shortcuts in the camera window
 

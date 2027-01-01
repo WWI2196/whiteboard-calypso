@@ -14,6 +14,7 @@
 - For 35 degrees at a distance of 2 m, move the camera 1.4 m to the side of the board's centre.
 - Choose the camera with `--source`: a number, a part of its name (`macbook`, `realsense`), a video file, a
   photo or a stream address. Numbers change when a camera is plugged in, names do not.
+  `uv run calypso info` lists the connected cameras.
 - An Intel RealSense works as a normal colour camera. On Windows choose the entry that ends in **RGB**.
 - If you know the size of the writing area, add it in centimetres: `--board 180x120`.
 
@@ -94,8 +95,12 @@ Calibration is optional. It corrects a wide lens and makes the viewing angle exa
 1. Print [Calypso-A4.pdf](Calypso-A4.pdf) at 100% on A4 and fix it to something flat. One square is 30 mm.
 2. Press `l` in the camera window, then Enter.
 3. Hold the sheet as shown on the screen and press Enter for each of the
-   [15 positions](Calypso-15-poses.pdf). `u` goes one step back, `f` finishes.
-4. An error below 1 pixel is good. Press Enter to save.
+   [15 positions](Calypso-15-poses.pdf). `u` goes one step back.
+4. After the last position, press `f` to calculate the result. An error of up to 1 pixel is good and is
+   saved automatically. With a larger error, press Enter to add more views, or `y` to save it anyway.
+
+The first screen also manages saved calibrations: Tab selects one, `r` uses it, `x` turns the correction
+off, `a` turns automatic loading at the start on or off, and `d` opens a practice run.
 
 The result is stored for this camera and picture size, and is loaded by itself the next time. Calibrate again after
 changing the zoom or the picture size. To practise without a camera, run `uv run calypso calibration-demo`.

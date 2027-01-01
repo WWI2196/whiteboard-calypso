@@ -775,8 +775,10 @@ def cmd_demo(a):
 
 
 def cmd_info(a) -> int:
-    """Show the versions and the active backend."""
+    """Show the versions, the active backend and the connected cameras."""
     import numpy
+
+    from .camera_id import cameras
 
     print(f"Calypso {__version__}")
     print(f"core backend: {BACKEND} ({BACKEND_INFO})")
@@ -787,6 +789,8 @@ def cmd_info(a) -> int:
         print(f"MediaPipe {mediapipe.__version__} (person segmentation available)")
     except ImportError:
         print("MediaPipe not installed (optional: uv run poe install-person)")
+    for index, name in cameras():
+        print(f"camera {index}: {name}")
     return 0
 
 
@@ -882,7 +886,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "calibration-demo", help="practise 15 simulated poses without a camera or files"
     ).set_defaults(fn=cmd_demo)
-    sub.add_parser("info", help="versions and C++ core status").set_defaults(fn=cmd_info)
+    sub.add_parser("info", help="versions, C++ core status and connected cameras").set_defaults(
+        fn=cmd_info
+    )
     a = ap.parse_args(argv)
     try:
         return a.fn(a)

@@ -56,3 +56,11 @@ def test_desktop_launcher(monkeypatch, keys, expected):
     monkeypatch.setattr(launcher, "run", lambda args: args)
     monkeypatch.setattr(launcher, "download_model", lambda: None)
     assert launcher.main([]) == expected
+
+
+def test_info_lists_the_connected_cameras(monkeypatch, capsys):
+    from calypso import camera_id, cli
+
+    monkeypatch.setattr(camera_id, "cameras", lambda: [(0, "Laptop"), (1, "USB Camera")])
+    assert cli.main(["info"]) == 0
+    assert "camera 1: USB Camera" in capsys.readouterr().out

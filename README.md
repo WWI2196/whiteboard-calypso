@@ -68,6 +68,23 @@ uses Python 3.12 and works without a compiler. For the C++ backend, install the
   MediaPipe and download the pretrained model. Calypso can also use motion alone
   to protect covered writing.
 
+### Libraries and versions
+
+Calypso needs Python 3.11 or newer. It was developed with Python 3.14, and the tests also run on
+Python 3.12. These are the versions installed by uv. The full list is in
+[`requirements.txt`](requirements.txt), [`requirements-person.txt`](requirements-person.txt) and
+[`requirements-dev.txt`](requirements-dev.txt).
+
+| Library | Version | Used for |
+|---|---|---|
+| OpenCV (`opencv-contrib-python`) | 5.1.0.95 | Image processing, camera input and windows |
+| NumPy | 2.5.5 (2.4.6 on Python 3.11) | Calculations on images |
+| MediaPipe | 1.2.3 | Optional person detection |
+| cv2-enumerate-cameras | 1.4.0 | Camera names on Windows |
+| nanobind, scikit-build-core | 2.4 and 0.10, or newer | Building the optional C++17 backend |
+| pytest, Poe the Poet | 9.2.0, 0.49.0 | Tests and the `poe` commands |
+| Ruff, clang-format | 0.17.8, 23.1.8 | Code style |
+
 ## Use the live board
 
 1. Point the camera at the board with a little space around all four edges.
@@ -235,14 +252,37 @@ as correct when the largest corner error is under 15 pixels.
 | Low light and very low light, no markers | 30 of 30 each |
 | Motion blur of 15 px and 30 px, no markers | 27 of 30 and 14 of 30 |
 
+### Ten runs with real recordings
+
+The runs differ in the object, the person, the light and the starting position. The board counts as
+found when the largest corner error at the end is at most 5% of the board's diagonal, in both of two
+repetitions. The error column shows the larger one.
+
+| Run | Condition | Error | Board found | Writing legible |
+|---|---|---|---|---|
+| 1 | Whiteboard 1, a person covers the right edge at the start | 29.7% | No | No |
+| 2 | Whiteboard 1, the writer walks past at the start | 1.4% | Yes | Yes |
+| 3 | Whiteboard 1, the writer works near the left edge at the start | 33.2% | No | No |
+| 4 | Whiteboard 1, the writer works in the middle at the start | 1.8% | Yes | Yes |
+| 5 | Whiteboard 2, full of writing, a person beside it | 1.2% | Yes | Yes |
+| 6 | Whiteboard 2, pushed by the writer during the run | 2.9% | Yes | Yes |
+| 7 | Sheet of A4 paper, warm room light | 3.0% | Yes | No |
+| 8 | Sheet of A4 paper, camera moved at the start | 5.2% | No | No |
+| 9 | Sheet of A4 paper, dim light | 2.7% | Yes | No |
+| 10 | Sheet of A4 paper, light of a lamp | 1.4% | Yes | No |
+
+The board was found in 7 of 10 runs, and the writing was also legible in 4. Thin pen on the sheets
+was only about 10 pixels high in the camera picture, which is too small to read. Most of these
+recordings had also been used during development.
+
 The recorded 1080p benchmark on Apple Silicon took 18.6 ms per frame with
 the C++ backend in one marker-free scene with a walking presenter.
 [Detection report](bench/stress.md) · [Speed report](bench/speed.md) · [Stage timings](bench/profile.md)
 
 ## Known limits
 
-- A covered edge can prevent a reliable initial lock. Press `r` when the view
-  clears, or use the mouse to adjust the corners.
+- A person near an edge of the board at the start can lead to a wrong outline. Press `r`
+  when the view clears, or use the mouse to adjust the corners.
 - Similar board and wall colours can make the edges hard to detect. Printed
   markers help, especially in bright or uneven lighting.
 - Writing needs at least one clear camera view. A saturated reflection, a cover

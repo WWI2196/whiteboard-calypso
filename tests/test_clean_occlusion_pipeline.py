@@ -1,4 +1,5 @@
 """Cleaning quality, person removal over time, and the whole pipeline end to end."""
+
 import csv
 
 import cv2
@@ -56,8 +57,8 @@ def test_clean_beats_starter_methods(board):
 
 def test_dark_mode(board):
     out = Cleaner("dark")(board)
-    assert out[50:100, 300:900].mean() < 40          # dark board
-    assert out[260:300, 160:600].max() > 200          # light writing
+    assert out[50:100, 300:900].mean() < 40  # dark board
+    assert out[260:300, 160:600].max() > 200  # light writing
 
 
 def test_stableboard_keeps_writing_behind_a_person():
@@ -70,21 +71,21 @@ def test_stableboard_keeps_writing_behind_a_person():
         f = empty.copy()
         cv2.ellipse(f, (x, 650), (130, 330), 0, 0, 360, (60, 50, 45), -1)
         cv2.circle(f, (x, 270), 70, (120, 140, 170), -1)
-        cv2.line(f, (x + 60, 450), (x + 220, 330 + arm), (60, 50, 45), 40)   # writing arm
+        cv2.line(f, (x + 60, 450), (x + 220, 330 + arm), (60, 50, 45), 40)  # writing arm
         return f
 
-    for _ in range(int(1.0 * fps)):                   # Initialise the saved board before occlusion
+    for _ in range(int(1.0 * fps)):  # Initialise the saved board before occlusion
         sb.update(Cleaner("colour")(empty), empty, now=t)
         t += 1 / fps
-    for k in range(int(3.0 * fps)):                   # Introduce a presenter who stops to write
+    for k in range(int(3.0 * fps)):  # Introduce a presenter who stops to write
         x = min(300 + 20 * k, 600)
         raw = frame_with_person(x, int(30 * np.sin(k / 2)))
         kept = sb.update(Cleaner("colour")(raw), raw, now=t)
         t += 1 / fps
-    region = (slice(300, 900), slice(470, 730))       # Probe the region covered by the presenter
+    region = (slice(300, 900), slice(470, 730))  # Probe the region covered by the presenter
     diff = cv2.absdiff(kept[region], clean_board[region]).mean()
     assert diff < 3.0, f"person leaked into the kept board (mean diff {diff:.1f})"
-    assert sb.person_mask((BOARD_W, BOARD_H)) is not None   # Check that the foreground outline is present
+    assert sb.person_mask((BOARD_W, BOARD_H)) is not None  # Check that the foreground outline is present
 
 
 def test_pipeline_end_to_end():

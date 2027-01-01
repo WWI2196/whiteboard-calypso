@@ -1,4 +1,5 @@
 """Marker-free recovery, protected board memory and faint marker legibility."""
+
 import cv2
 import numpy as np
 import pytest
@@ -36,8 +37,8 @@ def test_covered_edge_cannot_win_by_waiting():
         r = pipe.process(frame, now=1 + i / 15)
         assert corner_error(r.corners, Q) < 2
         kept = pipe.stable.board
-        assert np.array_equal(kept[:, :145], clean[:, :145])          # Covered region stays unlearned
-        assert cv2.absdiff(kept, clean).mean() < .05                  # Refresh the uncovered region only
+        assert np.array_equal(kept[:, :145], clean[:, :145])  # Covered region stays unlearned
+        assert cv2.absdiff(kept, clean).mean() < .05  # Refresh the uncovered region only
     assert pipe.tracker.locks == 1
 
 
@@ -53,8 +54,9 @@ def test_steep_angle_change_recovers_without_flashing_bad_warps():
     assert pipe.tracker.locks == 2
 
 
-@pytest.mark.parametrize("rotation", [cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE,
-                                      cv2.ROTATE_180])
+@pytest.mark.parametrize(
+    "rotation", [cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_180]
+)
 def test_rotating_device_keeps_writing_upright(rotation):
     pipe, frame, clean = locked()
     turned = cv2.rotate(frame, rotation)

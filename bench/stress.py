@@ -10,6 +10,7 @@
 Errors are the largest corner error in pixels; a find counts as correct under 15 px
 (1.5% of the board width at 1080p).
 """
+
 from __future__ import annotations
 
 import sys
@@ -36,7 +37,7 @@ def run_finder(name, sc):
     det = FINDERS[name]().find(sc.frame)
     if det is None:
         return None
-    if name == "Markers, all 4 needed":   # Without a board model, use the outer marker corners
+    if name == "Markers, all 4 needed":  # Without a board model, use the outer marker corners
         import cv2
         q = 20
         ref = cv2.perspectiveTransform(np.float32([[q, q], [1200 - q, q], [1200 - q, 900 - q], [q, 900 - q]])
@@ -143,7 +144,9 @@ def dim_room_walk_in(n: int = 30):
             d = finder.find(clear.frame, prior=t.corners)
             t.update(d.corners if d else None)
         for j in range(30):
-            sc = render(q, seed=100 + j, people=[(q[3][0] - 200 + 15 * j, q[3][1] + 120, 150, 300)], **kw)
+            sc = render(
+                q, seed=100 + j, people=[(q[3][0] - 200 + 15 * j, q[3][1] + 120, 150, 300)], **kw
+            )
             d = finder.find(sc.frame, prior=t.corners)
             t.update(d.corners if d else None)
         tracked += t.corners is not None and corner_error(t.corners, sc.corners) < 15

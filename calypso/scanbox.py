@@ -8,6 +8,7 @@ corners until `a` (back to automatic) or `r` (reset).
 Corner grabbing (nearest corner within a radius; press, drag, release) is adapted from the
 PolygonInteractor of andrewdcampbell/OpenCV-Document-Scanner, rewritten for OpenCV windows.
 """
+
 from __future__ import annotations
 
 import math
@@ -32,7 +33,7 @@ class ScanBox:
 
     def __init__(self, glide_s: float = 0.12):
         """glide_s: how fast the box moves to the board."""
-        self.glide_s = glide_s          # Animation time constant. Near completion after about three time constants.
+        self.glide_s = glide_s  # Animation time constant. Near completion after about three time constants.
         self.shown: np.ndarray | None = None
 
     def update(self, target: np.ndarray | None, image_size, dt: float, aspect: float = 4 / 3,
@@ -40,7 +41,9 @@ class ScanBox:
         """Move the box a part of the way to the corners. dt: seconds since the last picture."""
         goal = guide_box(image_size, aspect) if target is None else np.float32(target)
         if self.shown is None:
-            self.shown = guide_box(image_size, aspect)   # Animate the guide into the first detected outline
+            self.shown = guide_box(
+                image_size, aspect
+            )  # Animate the guide into the first detected outline
         if snap:
             self.shown = goal.copy()
         else:
@@ -88,7 +91,9 @@ def _dashed(img, a, b, colour, thick, dash):
     for i in range(n):
         p = a + (b - a) * (2 * i) / (2 * n)
         q = a + (b - a) * (2 * i + 1) / (2 * n)
-        cv2.line(img, tuple(int(v) for v in p), tuple(int(v) for v in q), colour, thick, cv2.LINE_AA)
+        cv2.line(
+            img, tuple(int(v) for v in p), tuple(int(v) for v in q), colour, thick, cv2.LINE_AA
+        )
 
 
 def draw_box(img: np.ndarray, quad: np.ndarray, colour, found: bool, scale: float = 1.0,
@@ -101,14 +106,14 @@ def draw_box(img: np.ndarray, quad: np.ndarray, colour, found: bool, scale: floa
     if not found:
         for i in range(4):
             _dashed(img, q[i], q[(i + 1) % 4], (255, 255, 255), t, 14 * scale)
-            for j in (i - 1, i + 1):                       # L-shaped bracket at each corner
+            for j in (i - 1, i + 1):  # L-shaped bracket at each corner
                 end = q[i] + 0.12 * (q[j % 4] - q[i])
                 cv2.line(img, tuple(pts[i]), tuple(int(v) for v in end), (255, 255, 255), 3 * t, cv2.LINE_AA)
         return
     x, y, w, h = cv2.boundingRect(pts)
     x0, y0 = max(x, 0), max(y, 0)
     x1, y1 = min(x + w, img.shape[1]), min(y + h, img.shape[0])
-    if x1 > x0 and y1 > y0:                                # Restrict tinting to the outline's bounding rectangle
+    if x1 > x0 and y1 > y0:  # Restrict tinting to the outline's bounding rectangle
         roi = img[y0:y1, x0:x1]
         tint = roi.copy()
         # Keep the camera preview untinted so the pen colour remains accurate.

@@ -1,4 +1,5 @@
 """Camera calibration, lens undistortion and the DLT, on synthetic views."""
+
 import cv2
 import numpy as np
 import pytest
@@ -26,7 +27,9 @@ def sheet_view(yaw, pitch, shift, seed=0):
                              board_cm=(w / 150 * 2.54, h / 150 * 2.54))
     Hm = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), corners)
     frame = np.full((SIZE[1], SIZE[0], 3), 110, np.uint8)
-    cv2.warpPerspective(sheet, Hm, SIZE, dst=frame, borderMode=cv2.BORDER_TRANSPARENT, flags=cv2.INTER_AREA)
+    cv2.warpPerspective(
+        sheet, Hm, SIZE, dst=frame, borderMode=cv2.BORDER_TRANSPARENT, flags=cv2.INTER_AREA
+    )
     frame = distort_frame(frame, K, DIST)
     noise = np.random.default_rng(seed).normal(0, 2, frame.shape)
     return np.clip(frame + noise, 0, 255).astype(np.uint8)
@@ -42,7 +45,7 @@ def calibration():
 
 def test_sheet_is_fully_detected():
     corners, ids = Collector().detect(sheet_view(0, 0, (0, 0)))
-    assert ids is not None and len(ids) == 24          # (7 - 1) x (5 - 1) inner corners
+    assert ids is not None and len(ids) == 24  # (7 - 1) x (5 - 1) inner corners
 
 
 def test_calibration_recovers_the_lens(calibration):
@@ -121,7 +124,9 @@ def test_dlt_recovers_the_camera_from_a_cube():
     assert angle < 0.5
     assert np.allclose(t2, t, atol=1.5)
     Kc, Rc, _, _, _, _, _ = cv2.decomposeProjectionMatrix(dlt_projection_matrix(cube, x))
-    assert np.allclose(np.abs(K2), np.abs(Kc / Kc[2, 2]), rtol=1e-6, atol=1e-6)   # OpenCV leaves K[2,2] = -1
+    assert np.allclose(
+        np.abs(K2), np.abs(Kc / Kc[2, 2]), rtol=1e-6, atol=1e-6
+    )  # OpenCV leaves K[2,2] = -1
 
 
 def test_dlt_needs_six_points():

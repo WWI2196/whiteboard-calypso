@@ -1,4 +1,5 @@
 """A small start menu, opened by Start-Calypso.cmd on Windows."""
+
 import sys
 
 from .cli import main as run
@@ -10,7 +11,9 @@ def main(args):
     if args:
         return run(args)
     print("Calypso   /   Whiteboard\n")
-    print("1   Live camera\n2   Calibration demo without a camera\n3   Local VR viewer\n4   Check installation")
+    print(
+        "1   Live camera\n2   Calibration demo without a camera\n3   Local VR viewer\n4   Check installation"
+    )
     mode = input("\nChoose 1-4 [1] ").strip() or "1"
     if mode == "2":
         return run(["calibration-demo"])
@@ -19,8 +22,9 @@ def main(args):
     if mode not in ("1", "3"):
         print("Choose a number from 1 to 4.")
         return 2
+    # Fetch the optional model before capture starts to avoid a download during use.
     try:
-        download_model()      # Load the model once to distinguish the presenter from writing
+        download_model()
     except OSError as exc:
         print(f"No person model ({exc}). New writing will appear later.")
     import cv2

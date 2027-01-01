@@ -1,6 +1,7 @@
 """Harder synthetic scenes: busy rooms, low light, motion blur, a person in a dim room.
 Same 15 px rule as bench/stress.py. Thresholds are the measured results minus one or two
 scenes; bench/stress.md has the full numbers."""
+
 import pytest
 
 from calypso.detect import BoardFinder
@@ -11,8 +12,11 @@ N = 15
 
 
 def found(finder, scenes):
-    return sum(d is not None and corner_error(d.corners, sc.corners) < 15
-               for sc in scenes for d in [finder().find(sc.frame)])
+    return sum(
+        d is not None and corner_error(d.corners, sc.corners) < 15
+        for sc in scenes
+        for d in [finder().find(sc.frame)]
+    )
 
 
 def rooms(markers=False, **kw):
@@ -36,7 +40,7 @@ def test_markers_in_dim_busy_rooms(kw):
 
 def test_auto_falls_back_to_edges_when_blur_smears_the_markers():
     scenes = rooms(markers=True, motion_blur=15)
-    assert found(lambda: BoardFinder("aruco", MODEL), scenes) == 0     # markers unreadable
+    assert found(lambda: BoardFinder("aruco", MODEL), scenes) == 0  # markers unreadable
     assert found(lambda: BoardFinder("auto", MODEL), scenes) >= 12
 
 
@@ -51,7 +55,9 @@ def test_tracker_keeps_the_board_when_a_person_walks_into_a_dim_busy_room():
             d = finder.find(clear.frame, prior=t.corners)
             t.update(d.corners if d else None)
         for j in range(30):
-            sc = render(q, seed=100 + j, people=[(q[3][0] - 200 + 15 * j, q[3][1] + 120, 150, 300)], **kw)
+            sc = render(
+                q, seed=100 + j, people=[(q[3][0] - 200 + 15 * j, q[3][1] + 120, 150, 300)], **kw
+            )
             d = finder.find(sc.frame, prior=t.corners)
             t.update(d.corners if d else None)
         ok += t.corners is not None and corner_error(t.corners, sc.corners) < 15

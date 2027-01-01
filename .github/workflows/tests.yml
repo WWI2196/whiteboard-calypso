@@ -39,7 +39,8 @@ jobs:
     name: windows-latest / no C++ core
     runs-on: windows-latest
     env:
-      UV_NO_GROUP: fast    # see "No compiler" in the README
+      # Exclude the native build group to verify the pure-Python installation.
+      UV_NO_GROUP: fast
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2

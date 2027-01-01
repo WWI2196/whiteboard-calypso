@@ -1,4 +1,5 @@
 """Live behaviour around a person: see-through, new writing, chairs, and the self-measured lens."""
+
 import cv2
 import numpy as np
 import pytest
@@ -40,7 +41,7 @@ def test_one_position_never_calibrates():
 def _scene():
     rng = np.random.default_rng(4)
     frame = np.full((720, 1280, 3), 120, np.uint8)
-    for x, y in rng.integers((0, 0), (1200, 640), (60, 2)):      # Textured room background
+    for x, y in rng.integers((0, 0), (1200, 640), (60, 2)):  # Textured room background
         cv2.rectangle(frame, (int(x), int(y)), (int(x) + 60, int(y) + 50), rng.integers(40, 170, 3).tolist(), -1)
     q = np.float32([[300, 150], [980, 150], [980, 600], [300, 600]])
     cv2.fillConvexPoly(frame, np.int32(q), (225, 225, 225))
@@ -51,7 +52,7 @@ def _scene():
 
 def _person(frame):
     out = frame.copy()
-    cv2.rectangle(out, (820, 90), (1060, 720), (70, 90, 60), -1)      # hides the whole right side
+    cv2.rectangle(out, (820, 90), (1060, 720), (70, 90, 60), -1)  # hides the whole right side
     return out
 
 
@@ -81,9 +82,13 @@ def test_same_view_sees_a_person_but_not_a_move():
     view = SameView()
     view.remember(frame)
     assert view.same(_person(frame), q)
-    assert not view.same(np.roll(frame, 12, axis=1), q)                # the camera moved
+    assert not view.same(
+        np.roll(frame, 12, axis=1), q
+    )  # Camera motion changes both the room and board
     pushed = frame.copy()
-    pushed[150:600, 312:992] = frame[150:600, 300:980]                 # only the board moved
+    pushed[150:600, 312:992] = frame[
+        150:600, 300:980
+    ]  # Translate the board inside a stationary room
     assert not view.same(pushed, q)
 
 
@@ -99,7 +104,9 @@ class _KnownPeople:
 
     def board_mask(self, frame, corners, size):
         self.last = (frame == (70, 90, 60)).all(axis=2)
-        M = cv2.getPerspectiveTransform(np.float32(corners), np.float32([[0, 0], [size[0], 0], size, [0, size[1]]]))
+        M = cv2.getPerspectiveTransform(
+            np.float32(corners), np.float32([[0, 0], [size[0], 0], size, [0, size[1]]])
+        )
         return cv2.warpPerspective(np.uint8(self.last), M, size) > 0
 
     def board_matte(self, frame_size, corners, size):
@@ -127,7 +134,9 @@ def test_frame_of_the_board_tells_new_writing_from_a_push():
     rewritten = frame.copy()
     cv2.rectangle(rewritten, (330, 180), (950, 570), (225, 225, 225), -1)
     for y in range(230, 570, 50):
-        cv2.putText(rewritten, "all of it is new now", (350, y), 0, 1.4, (60, 50, 40), 4, cv2.LINE_AA)
+        cv2.putText(
+            rewritten, "all of it is new now", (350, y), 0, 1.4, (60, 50, 40), 4, cv2.LINE_AA
+        )
     pushed = frame.copy()
     pushed[140:610, 306:996] = frame[140:610, 294:984]
     view = SameView()
@@ -166,7 +175,7 @@ def test_another_shape_is_not_a_pushed_board_while_somebody_covers_it():
     p._proven, p._view.room = True, True
     p._view.same, p._covered = lambda *a: False, lambda *a: True
     cut, pushed = prior.copy(), prior + 40
-    cut[3] += (230, -45)                                       # the lower left corner is behind them
+    cut[3] += (230, -45)  # The presenter covers the lower-left corner
     for corners, accepted in ((cut, False), (pushed, True)):
         found, relocated, obstructed, _ = p._keep_outline(
             frame, Detection(corners, "edges", score=.9), prior, corners, True, False, False)
@@ -184,9 +193,9 @@ def _page():
 def test_chair_and_specks_are_left_out_but_dots_stay():
     page = _page()
     clean = Cleaner("scan")(page)
-    cv2.circle(page, (700, 760), 4, (60, 50, 40), -1)                  # Isolated dirt
-    cv2.circle(page, (866, 458), 6, (60, 50, 40), -1)                 # Punctuation beside writing
-    page[640:, 1000:1150] = (30, 60, 110)                              # Foreground chair
+    cv2.circle(page, (700, 760), 4, (60, 50, 40), -1)  # Isolated dirt
+    cv2.circle(page, (866, 458), 6, (60, 50, 40), -1)  # Punctuation beside writing
+    page[640:, 1000:1150] = (30, 60, 110)  # Foreground chair
     cleaner = Cleaner("scan")
     out = cleaner(page)
     assert cleaner.objects is not None and cleaner.objects[900, 1075]
@@ -235,7 +244,7 @@ def test_natural_look_keeps_pen_colours_and_adds_nothing():
     ideal, seen = _written()
     out = Cleaner("natural")(seen)
     bare = cv2.erode(ideal, np.ones((9, 9), np.uint8)).min(axis=2) == 255
-    assert out[bare].min() > 215                         # no dots, no lines
+    assert out[bare].min() > 215  # no dots, no lines
     for name, pen in PENS.items():
         b, g, r = out[(ideal == pen).all(axis=2)].mean(axis=0)
         assert max(b, g, r) < 215
@@ -245,8 +254,8 @@ def test_natural_look_keeps_pen_colours_and_adds_nothing():
 
 def test_natural_look_evens_out_a_shadow_and_a_reflection_with_writing_in_them():
     light = np.full((640, 960, 1), 200, np.float32)
-    light[:, 300:520] = 135                              # Presenter shadow
-    light[90:260, 560:760] = 245                         # Lamp reflection
+    light[:, 300:520] = 135  # Presenter shadow
+    light[90:260, 560:760] = 245  # Lamp reflection
     ideal, seen = _written(cv2.GaussianBlur(light, (0, 0), 12)[:, :, None])
     out = Cleaner("natural")(seen)
     bare = cv2.erode(ideal, np.ones((15, 15), np.uint8)).min(axis=2) == 255
@@ -268,10 +277,10 @@ def test_natural_look_adapts_to_a_bright_and_a_dark_room(level):
     seen = seen + np.random.default_rng(4).normal(0, 1.8, seen.shape)
     out = Cleaner("natural")(np.uint8(np.clip(seen + .5, 0, 255))[:, :, None].repeat(3, 2))[:, :, 0]
     bare = cv2.dilate(cv2.max(ink, faint), np.ones((25, 25), np.uint8)) == 0
-    assert np.percentile(out[bare], .5) > 225            # Sensor noise does not produce isolated marks
+    assert np.percentile(out[bare], .5) > 225  # Sensor noise does not produce isolated marks
     assert out[ink > 250].mean() < 160
     if level > 200:
-        assert out[faint > 250].mean() < 236             # Retain faint ink where it is distinguishable
+        assert out[faint > 250].mean() < 236  # Retain faint ink where it is distinguishable
 
 
 def test_the_outline_of_a_person_does_not_linger_as_grey_lines():
@@ -281,14 +290,14 @@ def test_the_outline_of_a_person_does_not_linger_as_grey_lines():
     person = np.zeros((400, 640), bool)
     person[100:, 200:300] = True
     seen = clean.copy()
-    seen[90:, 195:305] = 240                             # Soft boundary extends beyond the mask
+    seen[90:, 195:305] = 240  # Soft boundary extends beyond the mask
     p._steady_ink(seen, person)
     assert (p._steady_ink(clean.copy()) == 250).all()
 
 
 def test_the_shadow_of_an_arm_is_not_ink():
     light = np.full((640, 960), 200, np.float32)
-    cv2.line(light, (330, 640), (410, 250), 145, 34)     # Narrow, soft shadow beside the presenter
+    cv2.line(light, (330, 640), (410, 250), 145, 34)  # Narrow, soft shadow beside the presenter
     ideal, seen = _written(cv2.GaussianBlur(light, (0, 0), 7)[:, :, None])
     person = np.zeros(light.shape, bool)
     person[300:, :60] = True
@@ -350,7 +359,7 @@ def test_wrong_outline_is_corrected_once_nobody_is_there():
     right = p.tracker.corners.copy()
     locks = p.tracker.locks
     p.tracker.corners = right + np.float32([[0, 0], [0, 0], [40, 5], [0, 0]])
-    p._proven = False                      # Acquire the lock during partial occlusion
+    p._proven = False  # Acquire the lock during partial occlusion
     p.finder.find = lambda *a, **k: Detection(right.copy(), "edges", score=1.)
     for i in range(40):
         p.process(frame, now=3 + i / 30)
@@ -370,10 +379,10 @@ def test_writing_keeps_its_strength_over_the_person():
 def test_person_overlay_has_a_soft_edge_and_leaves_no_grey_halo():
     from calypso.occlusion import person_overlay
     clean = np.full((200, 300, 3), 250, np.uint8)
-    raw = np.full_like(clean, 170)                         # Low-contrast camera sample of the bare board
-    raw[:, 120:180] = (40, 60, 90)                         # Presenter overlaps the board
+    raw = np.full_like(clean, 170)  # Low-contrast camera sample of the bare board
+    raw[:, 120:180] = (40, 60, 90)  # Presenter overlaps the board
     matte = np.zeros((200, 300), np.float32)
-    matte[:, 100:200] = 1                                  # Foreground outline extends 20 px too far
+    matte[:, 100:200] = 1  # Foreground outline extends 20 px too far
     matte = cv2.GaussianBlur(matte, (0, 0), 3)
     out = person_overlay(clean, raw, matte, (170, 170, 170), .5)
     assert out[:, 100:118].min() > 240 and out[100, 150].mean() < 200
@@ -386,11 +395,13 @@ def test_coloured_writing_beside_the_person_is_let_in_and_a_missed_sleeve_is_not
     from calypso.occlusion import StableBoard
     blank = np.full((640, 960, 3), 225, np.uint8)
     written, clean = blank.copy(), blank.copy()
-    cv2.rectangle(written, (700, 200), (700 + size, 200 + size), (225, 205, 195), -1)   # Touching letter strokes
-    clean[200:200 + size, 700:700 + size] = (190, 90, 50)
+    cv2.rectangle(
+        written, (700, 200), (700 + size, 200 + size), (225, 205, 195), -1
+    )  # Touching letter strokes
+    clean[200 : 200 + size, 700 : 700 + size] = (190, 90, 50)
     mask = np.zeros(blank.shape[:2], bool)
-    mask[300:, 60:260] = True                                  # Model-detected presenter mask
-    written[420:540, 262:400] = clean[420:540, 262:400] = (190, 205, 225)     # Pale sleeve missed by segmentation
+    mask[300:, 60:260] = True  # Model-detected presenter mask
+    written[420:540, 262:400] = clean[420:540, 262:400] = (190, 205, 225)  # Pale sleeve missed by segmentation
     seen = [np.where(mask[:, :, None], np.uint8(60), img) for img in (clean, written)]
     kept = StableBoard()
     kept.update(blank, blank, now=0)
@@ -405,11 +416,11 @@ def test_a_word_that_leads_up_to_the_hand_is_let_in():
     blank = np.full((640, 960, 3), 225, np.uint8)
     raw, clean = blank.copy(), blank.copy()
     for img, colour in ((raw, (120, 110, 200)), (clean, (60, 50, 200))):
-        for x in range(300, 640, 34):                          # bold red strokes, joined at the top
+        for x in range(300, 640, 34):  # bold red strokes, joined at the top
             cv2.line(img, (x, 200), (x, 290), colour, 16)
         cv2.line(img, (300, 200), (640, 200), colour, 16)
     mask = np.zeros(blank.shape[:2], bool)
-    mask[180:640, 640:800] = True                              # the hand and body, as the model sees them
+    mask[180:640, 640:800] = True  # Model mask for the hand and body
     raw[mask] = clean[mask] = 60
     kept = StableBoard()
     kept.update(blank, blank, now=0)
@@ -440,7 +451,7 @@ def test_a_faint_trace_of_a_passing_person_goes_away():
         cv2.line(trace, (200, y), (700, y + 25), (238, 238, 238), 2)
     raw = np.full_like(board, 205)
     kept = StableBoard()
-    kept.update(trace, raw, now=0)                         # Below the change threshold
+    kept.update(trace, raw, now=0)  # Below the change threshold
     for i in range(1, 40):
         out = kept.update(board, raw, now=i / 8)
     assert out.min() > 248
@@ -458,24 +469,26 @@ def test_a_pushed_board_is_followed_while_half_of_it_is_hidden():
     def look(slide, closer, turn, down=0.):
         """A 1.34 x 1 board, turned 35 degrees, seen by a 70 degree camera."""
         a = np.radians(35) + turn
-        x = np.c_[flat[:, 0] * np.cos(a) + slide, flat[:, 1] + down, 1.9 + flat[:, 0] * np.sin(a) + closer]
+        x = np.c_[
+            flat[:, 0] * np.cos(a) + slide, flat[:, 1] + down, 1.9 + flat[:, 0] * np.sin(a) + closer
+        ]
         q = np.float32(x[:, :2] / x[:, 2:] * 685 + (480, 360))
         H = cv2.getPerspectiveTransform(np.float32([[0, 0], [800, 0], [800, 600], [0, 600]]), q)
         return cv2.warpPerspective(board, H, (960, 720), borderValue=(70, 60, 50)), q
 
-    (before, old), (after, new) = look(0, 0, 0), look(.04, .05, .06, .03)     # Add a small camera displacement
+    (before, old), (after, new) = look(0, 0, 0), look(.04, .05, .06, .03)  # Add a small camera displacement
     assert np.abs(new - old).max() > 15
     person = np.zeros((90, 120), np.uint8)
-    person[:, :58] = 1                                     # Presenter covers the left half
-    after[:, :58 * 8] = 90
+    person[:, :58] = 1  # Presenter covers the left half
+    after[:, : 58 * 8] = 90
     pushed = PushedBoard()
     pushed.remember(before, old, None)
-    assert pushed.find(after, person, 1.) is None          # Require more than one detection for confirmation
+    assert pushed.find(after, person, 1.) is None  # Require more than one detection for confirmation
     found = pushed.find(after, person, 2.)
     assert np.abs(found - new).max() < 6
     pushed.remember(before, old, None)
     pushed.find(before, person * 0, 3.)
-    assert np.abs(pushed.find(before, person * 0, 4.) - old).max() < 1      # Retain the current outline when the pose is unchanged
+    assert np.abs(pushed.find(before, person * 0, 4.) - old).max() < 1  # Retain the current outline when the pose is unchanged
 
 
 def test_corners_hidden_one_after_another_still_give_the_outline():
@@ -485,7 +498,7 @@ def test_corners_hidden_one_after_another_still_give_the_outline():
     finds = []
     for i in range(60):
         q = true + rng.normal(0, 1.5, true.shape)
-        hidden = i % 4 if i % 3 else 3                      # Vary the corner covered by the presenter
+        hidden = i % 4 if i % 3 else 3  # Vary the corner covered by the presenter
         q[hidden] += (true.mean(axis=0) - q[hidden]) * rng.uniform(.1, .5)
         finds.append(np.float32(q))
     assert np.abs(usual_corners(finds) - true).max() < 3

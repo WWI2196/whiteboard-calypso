@@ -1,5 +1,6 @@
 """Is this computer keeping up with the camera? Standard library only, so it is the same on
 Windows, macOS and Linux."""
+
 from __future__ import annotations
 
 import os
@@ -16,18 +17,19 @@ class DeviceMeter:
     def __init__(self, every: float = 1.0):
         """every: seconds between two results."""
         self.every = every
-        self.level = ""              # "" until measured | Good | Busy | Struggling
+        self.level = ""  # Empty until measured, then Good, Busy or Struggling
         self.camera_fps = self.fps = self.frame_ms = self.cpu = 0.0
         self.slowest = ""
         self._start = None
 
-    def update(self, frame_id: int, timings: dict, now: float | None = None,
-               cpu: float | None = None) -> None:
+    def update(
+        self, frame_id: int, timings: dict, now: float | None = None, cpu: float | None = None
+    ) -> None:
         """Call once per processed frame. `frame_id` counts every frame the camera delivered."""
         now = time.perf_counter() if now is None else now
         cpu = time.process_time() if cpu is None else cpu
         if self._start is None or frame_id < self._start[1] or now - self._start[0] > 5 * self.every:
-            self._begin(now, frame_id, cpu)          # first frame, reconnected or resumed from pause
+            self._begin(now, frame_id, cpu)  # Reset after startup, reconnection or a pause
             return
         self._n += 1
         for name, ms in timings.items():
@@ -51,8 +53,10 @@ class DeviceMeter:
         """One line, for example: Device Good, 27 of 30 fps, 12 ms per frame."""
         if not self.level:
             return ""
-        return (f"Device {self.level}    {self.fps:.0f} of {self.camera_fps:.0f} fps    "
-                f"{self.frame_ms:.0f} ms per frame    Calypso CPU {self.cpu:.0%}")
+        return (
+            f"Device {self.level}    {self.fps:.0f} of {self.camera_fps:.0f} fps    "
+            f"{self.frame_ms:.0f} ms per frame    Calypso CPU {self.cpu:.0%}"
+        )
 
     def advice(self) -> str:
         """What to do about it, or an empty string."""

@@ -25,6 +25,7 @@
 A clip can be marked on several frames (before and after a camera bump); each frame
 uses the latest marking at or before it. `calypso mark` fills `truth_frames` and `truth`.
 """
+
 from __future__ import annotations
 
 import tomllib
@@ -56,7 +57,9 @@ def load(path: str | Path) -> list[dict]:
 def truth_at(clip: dict, frame: int) -> np.ndarray | None:
     """True corners for a frame: the latest marking at or before it (None before any)."""
     best = None
-    for f, q in sorted(zip(clip.get("truth_frames", []), clip.get("truth", [])), key=lambda t: t[0]):
+    for f, q in sorted(
+        zip(clip.get("truth_frames", []), clip.get("truth", [])), key=lambda t: t[0]
+    ):
         if f <= frame:
             best = np.float32(q)
     return best

@@ -1,91 +1,103 @@
 # Calypso
 
-**Live whiteboard teleport.** A camera looks at a whiteboard from the side. Calypso finds the board
-by itself, makes it flat, cleans the writing and hides the person in front of it. The result is shown
-live in a browser and in a VR headset.
+Calypso turns an angled camera view of a whiteboard into a flat, readable view
+for a desktop window, a browser or a VR headset. It finds the board corners
+automatically, corrects perspective and uneven lighting, and remembers the
+last clear view of writing when a presenter blocks the camera.
 
-| Camera, from the side | What the viewer sees |
+| Camera view | Corrected board |
 |---|---|
-| ![A rendered room: a whiteboard seen from the side, with a person writing on it](docs/images/camera.jpg) | ![The same board, flat and clean, with the person see-through](docs/images/board.jpg) |
+| ![Synthetic camera view of a presenter at an angled whiteboard](docs/images/camera.jpg) | ![Calypso output showing the straightened board and a translucent presenter](docs/images/board.jpg) |
 
-*A rendered test scene and the real output of the program.*
+*A synthetic test scene and the corresponding Calypso output.*
 
 CO4204 Computer Vision mini project, University of Sri Jayewardenepura.
 
-## What it does
+## Features
 
-- Finds the four corners automatically, from 0 to 60 degrees off-axis. Printed markers are optional.
-- Straightens the board with a homography and estimates its true shape from the four corners.
-- Removes uneven light and keeps the real handwriting and pen colours.
-- Keeps the writing that a person covers. The person is hidden or drawn see-through.
-- Shows the board on phones, laptops and a VR headset, through one web page.
-- Saves the board before it is wiped, with rewind and PDF export.
-- Runs at about 20 ms per 1080p frame on a laptop, without a graphics card.
+- Detects an unmarked board by its edges. Optional printed ArUco markers help
+  when the board blends into its background.
+- Corrects perspective with a homography and preserves handwriting and pen colour.
+- Keeps previously visible writing behind a presenter, with an optional
+  translucent outline.
+- Shares the live board with a browser or WebXR headset. The viewer supports
+  zoom, an enlarged reading strip and a desktop VR preview.
+- Saves board states for rewind and PDF export, including snapshots before erasures.
 
-## Install
+## Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. uv installs Python and
-all packages. A C++ compiler makes some steps faster, but it is optional.
+Clone the repository with Git.
 
 ```bash
 git clone https://github.com/WWI2196/whiteboard-calypso.git
 cd whiteboard-calypso
 ```
 
-**macOS and Linux.** Install a compiler once: `xcode-select --install` on macOS,
-`sudo apt install build-essential` on Ubuntu. Then:
+### macOS and Linux
+
+Install uv. For the optional C++ backend, install a compiler with
+`xcode-select --install` on macOS or `sudo apt install build-essential` on Ubuntu.
+[uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
-uv run poe install           # packages and the C++ core; prints "core backend: c++"
-uv run poe install-person    # recommended: person detection (downloads a small model)
+uv run poe install
+uv run poe live --preset vr
 ```
 
-**Windows 10 or 11.** Double-click `Start-Calypso.cmd`. It installs everything in a local folder the
-first time, and then shows a menu. No compiler is needed. To use the commands below instead, install
-[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
-"Desktop development with C++".
+On macOS, grant camera access to the app running your terminal in
+**System Settings → Privacy & Security → Camera**, then restart Calypso.
 
-**No compiler.** Set `UV_NO_GROUP=fast` first (`export UV_NO_GROUP=fast`, or `setx UV_NO_GROUP fast` on
-Windows). The commands stay the same, and Calypso uses its Python versions of the C++ functions.
+### Windows 10 or 11
 
-**pip instead of uv.** `pip install -r requirements-dev.txt`, or `requirements.txt` without a compiler,
-or `requirements-person.txt` with person detection. Then run `calypso`.
+Open `Start-Calypso.cmd` and choose **1** for the live camera. If the launcher
+installs uv on the first run, close and reopen it when prompted. The launcher
+uses Python 3.12 and works without a compiler. For the C++ backend, install the
+**Desktop development with C++** workload and use the uv commands above.
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 
-## Run
+### Other installation options
 
-| You want | Command |
+- **Pure Python with uv.** Set `export UV_NO_GROUP=fast` in a macOS or Linux shell,
+  or `$env:UV_NO_GROUP = "fast"` in PowerShell, before running the uv commands.
+  `uv run calypso info` reports the active backend.
+- **pip.** From a virtual environment, run `python -m pip install -r requirements.txt`,
+  then run `calypso`. Use `requirements-person.txt` to include MediaPipe, or
+  `requirements-dev.txt` for development tools and the C++ backend. Run
+  `calypso models` to download the model after installing the person requirements.
+- **Optional person detection with uv.** Run `uv run poe install-person` to install
+  MediaPipe and download the pretrained model. Calypso can also use motion alone
+  to protect covered writing.
+
+## Use the live board
+
+1. Point the camera at the board with a little space around all four edges.
+2. Start with the board clear. The outline becomes solid when tracking locks on.
+3. Press `q` or Esc in the camera window to quit.
+
+| Task | Command or option |
 |---|---|
-| The live board on this computer | `uv run poe live --preset vr` |
-| The board on phones and other computers | `uv run poe serve --preset vr` |
-| The board in a VR headset | `uv run poe cert` once, then `uv run poe vr` |
-| Another camera | add `--source 1`, or a part of its name: `--source realsense` |
-| A video file instead of a camera | add `--source clip.mp4` |
-| A test without a camera | `uv run poe runs-demo` (results in `logs/demo/`) |
+| View the board on the camera computer | `uv run poe live --preset vr` |
+| Open the viewer on another device | `uv run poe serve --preset vr`, then open the printed address from the same network |
+| Select a different camera | Add `--source 1` or part of its name, such as `--source realsense` |
+| Play a recording | Add `--source clip.mp4` |
+| Use a measured board | Add its width and height in centimetres, such as `--board 180x120` |
+| Try sample scenes without a camera | `uv run poe runs-demo` writes the report to `logs/demo/runs.md` |
 
-1. Point the camera at the whiteboard. All four edges should be in the picture.
-2. Start with nobody in front of the board. The outline turns solid when the board is found.
-3. Press `q` in the camera window to stop.
-
-On macOS, allow the camera for your terminal app the first time (System Settings > Privacy & Security >
-Camera) and start again.
+Press `r` to find the board again, `g` to toggle the presenter outline,
+`l` for lens calibration or `h` for the camera display details. Use `k` to save
+the clean board, `s` to save camera and board images, and `e` to export the
+saved boards as a PDF. [All desktop controls](docs/GUIDE.md#keys)
 
 ### In a VR headset
 
-The computer with the camera does all the work. The headset only opens a web page.
+1. On the camera computer, run `uv run poe cert` once and then `uv run poe vr`.
+2. Open the printed HTTPS address in the browser that runs the headset. Over
+   the network, the browser must trust the certificate.
+3. Choose **VR** when the headset is ready. Choose **VR preview** to explore
+   the same view on a regular screen.
 
-1. On the camera computer run `uv run poe cert` once, then `uv run poe vr`. It prints an address.
-2. Connect the headset's computer to the same network and open that address in Edge or Chrome. The browser
-   warns about the home-made certificate. Continue only if the address is the one that was printed.
-3. Press **VR**. The button appears when a headset is ready. No headset? Press **VR preview**.
-
-Tested with an Oculus Rift S on a Windows PC. More ways to connect are in the [guide](docs/GUIDE.md#vr-headset).
-
-> The web page has no password. Everybody on the same network can open it, so use a network you trust.
-
-### Useful keys
-
-`q` quit, `r` find the board again, `g` person see-through or hidden, `h` details, `l` lens calibration,
-`s` save, `e` export a PDF. All keys and options are in the [guide](docs/GUIDE.md).
+The camera computer processes the video. The web viewer has no login, so
+share it only on a network you trust. [Headset setup and local connection options](docs/GUIDE.md#vr-headset)
 
 ## How it works
 
@@ -100,30 +112,29 @@ flowchart LR
     KEEP --> OUT["Browser and VR"]
 ```
 
-| Path | Content |
+| Path | Role |
 |---|---|
-| `calypso/pipeline.py` | all steps for one camera frame |
-| `calypso/detect/` | board search: `edges.py` (no markers) and `aruco.py` (printed markers) |
-| `calypso/track.py`, `registration.py` | steady corners, camera and board movement, straightening |
-| `calypso/geometry.py`, `calibrate.py`, `guided.py` | board shape, viewing angle, lens calibration |
-| `calypso/enhance.py` | cleaning of the writing |
-| `calypso/occlusion.py`, `person.py` | writing behind a person, person detection |
-| `calypso/capture.py`, `cli.py`, `overlay.py` | cameras, the program itself, its windows |
-| `calypso/serve.py`, `web/index.html` | web server, web page and VR room |
-| `calypso/history.py`, `recorder.py` | saved boards, PDF, video recording |
-| `core/` | C++17 kernels; `calypso/twins.py` holds the same functions in Python |
-| `tests/`, `bench/`, `clips/` | tests, benchmarks with results, list of test clips |
-| `docs/`, `references/` | user guide and calibration sheets; credits and licences |
+| [`calypso/pipeline.py`](calypso/pipeline.py) | Runs the processing stages for each frame and reports status and timings |
+| [`calypso/detect/`](calypso/detect/) | Finds corners using edges or printed ArUco markers |
+| [`track.py`](calypso/track.py), [`registration.py`](calypso/registration.py), [`geometry.py`](calypso/geometry.py) | Tracks corners and camera movement, estimates the board shape and rectifies the image |
+| [`calibrate.py`](calypso/calibrate.py), [`guided.py`](calypso/guided.py) | Measures lens distortion and guides the camera setup |
+| [`enhance.py`](calypso/enhance.py), [`occlusion.py`](calypso/occlusion.py), [`person.py`](calypso/person.py) | Cleans writing, preserves covered areas and optionally detects the presenter |
+| [`calypso/cli.py`](calypso/cli.py), [`calypso/serve.py`](calypso/serve.py), [`calypso/web/`](calypso/web/) | Desktop controls, web server and browser viewer |
+| [`history.py`](calypso/history.py), [`recorder.py`](calypso/recorder.py) | Board snapshots, PDF export and video recording |
+| [`core/`](core/), [`calypso/twins.py`](calypso/twins.py) | C++17 kernels and their pure-Python equivalents |
+| [`tests/`](tests/), [`bench/`](bench/), [`clips/`](clips/) | Tests, benchmark reports and recorded test clip definitions |
 
 ## Tests and results
 
 ```bash
-uv run poe check        # all tests, with the C++ core and in pure Python
-uv run poe bench        # speed and hard scenes, writes bench/*.md
+uv run poe check
+uv run poe bench
 ```
 
-The tests draw rooms with a known board, so every corner error is measured against the exact answer.
-Correct means less than 15 px.
+`check` runs the test suite with the installed backend and again in pure Python.
+`bench` regenerates the performance and detection reports under `bench/`.
+The results below use synthetic scenes with known corners. A detection counts
+as correct when the largest corner error is under 15 pixels.
 
 | Rendered scenes | Correct |
 |---|---|
@@ -134,15 +145,22 @@ Correct means less than 15 px.
 | Low light and very low light, no markers | 30 of 30 each |
 | Motion blur of 15 px and 30 px, no markers | 27 of 30 and 14 of 30 |
 
-Details: [hard scenes](bench/stress.md), [speed](bench/speed.md), [time per step](bench/profile.md).
+The recorded 1080p benchmark on Apple Silicon took 18.6 ms per frame with
+the C++ backend in one marker-free scene with a walking presenter.
+[Detection report](bench/stress.md) · [Speed report](bench/speed.md) · [Stage timings](bench/profile.md)
 
 ## Known limits
 
-- If a person hides a side of the board at the start, the outline can be wrong. Press `r` when the board
-  is clear, or drag the corner with the mouse.
-- A white board on a white wall is hard to find in very bright or warm light. Printed markers help.
-- Writing that was never visible cannot be shown. This also holds for writing under a strong reflection.
-- Without lens calibration the viewing angle is an estimate.
+- A covered edge can prevent a reliable initial lock. Press `r` when the view
+  clears, or use the mouse to adjust the corners.
+- Similar board and wall colours can make the edges hard to detect. Printed
+  markers help, especially in bright or uneven lighting.
+- Writing needs at least one clear camera view. A saturated reflection, a cover
+  or too few camera pixels can prevent recovery.
+- Lens calibration improves the viewing angle estimate.
+
+See the [user guide](docs/GUIDE.md) for calibration, marker placement, presets,
+Docker and troubleshooting.
 
 ## Credits
 
@@ -152,6 +170,6 @@ Calypso uses ideas and some adapted code from other projects, among them
 [tabula](https://github.com/diegosg-dev/tabula),
 [lecture-pdf-maker](https://github.com/ishaanseth/lecture-pdf-maker),
 [whiteboard-image-enhance](https://github.com/santhalakshminarayana/whiteboard-image-enhance) and
-[webxr-samples](https://github.com/immersive-web/webxr-samples). Person detection uses Google's pretrained
-[MediaPipe](https://ai.google.dev/edge/mediapipe) model; nothing was trained here.
-[`references/CREDITS.md`](references/CREDITS.md) lists every source, what was used, and its licence.
+[webxr-samples](https://github.com/immersive-web/webxr-samples). Optional person
+detection uses a pretrained [MediaPipe](https://ai.google.dev/edge/mediapipe) model.
+[Full source credits and licence notices](references/CREDITS.md)

@@ -1,4 +1,5 @@
 """Board finding and tracking on synthetic scenes with known corners."""
+
 import cv2
 import numpy as np
 import pytest
@@ -73,16 +74,16 @@ def test_far_mode_roi_finds_tiny_markers():
 
 
 def test_tracker_smooths_rejects_and_relocks():
-    t = Tracker(fixed_camera=False)   # free-moving camera: a consistent move re-locks
+    t = Tracker(fixed_camera=False)  # free-moving camera: a consistent move re-locks
     base = np.float32(QUAD_30)
     assert [t.update(base) for _ in range(Tracker.ACQUIRE)] == ["lost", "lost", "locked"]
     rng = np.random.default_rng(0)
     for _ in range(20):
         t.update(base + rng.normal(0, 0.8, base.shape).astype(np.float32))
-    assert np.max(np.abs(t.corners - base)) < 1.0          # Small corner jitter is smoothed
-    assert t.update(base + 120) == "outlier"               # One outlier leaves the lock in place
+    assert np.max(np.abs(t.corners - base)) < 1.0  # Small corner jitter is smoothed
+    assert t.update(base + 120) == "outlier"  # One outlier leaves the lock in place
     assert np.max(np.abs(t.corners - base)) < 1.0
-    states = [t.update(base + 120) for _ in range(5)]      # Consistent motion establishes a new lock
+    states = [t.update(base + 120) for _ in range(5)]  # Consistent motion establishes a new lock
     assert "relocked" in states and np.allclose(t.corners, base + 120, atol=0.5)
     assert t.update(None) == "holding"
 
@@ -103,10 +104,13 @@ def test_person_close_to_the_camera_is_not_a_camera_bump():
     the camera did not move."""
     from calypso.pipeline import Pipeline
     from calypso.settings import load
-    sheet = np.float32([[150, 380], [560, 420], [540, 700], [130, 660]])   # little texture to lock on
+
+    sheet = np.float32(
+        [[150, 380], [560, 420], [540, 700], [130, 660]]
+    )  # little texture to lock on
     pipe = Pipeline(load("no-markers").validate())
     for k in range(60):
-        cx = 1700 - min(k, 30) * 20                        # walks in, then stands still for 1 s
+        cx = 1700 - min(k, 30) * 20  # walks in, then stands still for 1 s
         r = pipe.process(render(sheet, wall=170, markers=False, seed=100 + k, glare=False,
                                 people=[(cx, 800, 450, 600)]).frame, now=k / 30)
         assert "camera moved: re-locking" not in r.warnings, k
@@ -159,8 +163,10 @@ def test_wrong_big_lock_gives_way_to_a_still_smaller_board():
     for _ in range(Tracker.ACQUIRE):
         t.update(wall)
     rng = np.random.default_rng(1)
-    states = [t.update(paper + rng.normal(0, 1.0, (4, 2)).astype(np.float32))
-              for _ in range(Tracker.STEADY)]
+    states = [
+        t.update(paper + rng.normal(0, 1.0, (4, 2)).astype(np.float32))
+        for _ in range(Tracker.STEADY)
+    ]
     assert states[-1] == "relocked" and corner_error(t.corners, paper) < 3
 
 
@@ -172,12 +178,12 @@ def test_tracker_ignores_a_person_hiding_a_side():
     for _ in range(Tracker.ACQUIRE):
         t.update(base)
     cut = base.copy()
-    cut[[0, 3], 0] += 150                    # left side replaced by the person's outline
+    cut[[0, 3], 0] += 150  # left side replaced by the person's outline
     states = [t.update(cut) for _ in range(30)]
     assert "relocked" not in states and "occluded" in states
     assert np.allclose(t.corners, base)
     bigger = base.copy()
-    bigger[[1, 2], 0] += 60                  # Accept a larger outline after more of the board becomes visible
+    bigger[[1, 2], 0] += 60  # Accept a larger outline after more of the board becomes visible
     states = [t.update(bigger) for _ in range(6)]
     assert "relocked" in states
 
@@ -187,7 +193,7 @@ def test_pipeline_keeps_board_when_person_hides_left_edge():
     from calypso.settings import load
     pipe = Pipeline(load("no-markers"))
     first = render(QUAD_30, markers=False)
-    for k in range(Tracker.ACQUIRE):                       # Establish the lock before introducing foreground
+    for k in range(Tracker.ACQUIRE):  # Establish the lock before introducing foreground
         pipe.process(first.frame, now=k / 30)
     for k in range(20):
         sc = render(QUAD_30, markers=False, people=[(560, 700, 190, 420)], seed=k)

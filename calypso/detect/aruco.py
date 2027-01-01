@@ -6,6 +6,7 @@ board-to-image homography is fitted to EVERY visible marker corner, so the board
 found when a person covers one or two markers. The 4-marker idea comes from
 PicoPlanetDev/whiteboard-recorder (credited); fitting to any subset is ours.
 """
+
 from __future__ import annotations
 
 import cv2

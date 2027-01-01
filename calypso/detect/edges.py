@@ -17,6 +17,7 @@ are adapted from Ryker32/Olympus_Whiteboard (credited in references/CREDITS.md).
 
 The inner loops (side support, edge snapping) run in the C++ core when it is built.
 """
+
 from __future__ import annotations
 
 import itertools
@@ -48,7 +49,9 @@ def colour_distance(bgr: np.ndarray, ab: tuple[float, float]) -> np.ndarray:
     return cv2.magnitude(a, b)
 
 
-def _stretched(img: np.ndarray, lo: float, hi: float, floor: float) -> tuple[np.ndarray, float, float]:
+def _stretched(
+    img: np.ndarray, lo: float, hi: float, floor: float
+) -> tuple[np.ndarray, float, float]:
     """Make the contrast stronger: `lo` becomes black (0) and `hi` becomes white (255)."""
     gain = 255.0 / max(hi - lo, floor)
     return cv2.convertScaleAbs(img, alpha=gain, beta=-lo * gain), gain, lo
@@ -67,7 +70,7 @@ def _fallbacks(small: np.ndarray):
     wlo, whi = np.percentile(wh[::4, ::4], (1, 99))
     w_img, wg, wb = _stretched(wh, wlo, whi, 16.0)
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
-    ab = (float(np.median(lab[::4, ::4, 1])), float(np.median(lab[::4, ::4, 2])))  # the wall's colour
+    ab = (float(np.median(lab[::4, ::4, 1])), float(np.median(lab[::4, ::4, 2])))  # Wall chroma in Lab space
     cd = cv2.GaussianBlur(colour_distance(small, ab), (5, 5), 0)
     clo, chi = np.percentile(cd[::4, ::4], (1, 99.5))
     c_img, cg, cb = _stretched(cd, clo, chi, 4.0)
@@ -81,8 +84,11 @@ def _fallbacks(small: np.ndarray):
 def _inside_frame(quad: np.ndarray, width: int, height: int) -> bool:
     """Are all four corners inside the picture, a little away from its edge?"""
     margin = max(2, round(min(width, height) * 0.01))
-    return bool(quad.min() >= margin and quad[:, 0].max() < width - margin
-                and quad[:, 1].max() < height - margin)
+    return bool(
+        quad.min() >= margin
+        and quad[:, 0].max() < width - margin
+        and quad[:, 1].max() < height - margin
+    )
 
 
 def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float | None,
@@ -98,8 +104,9 @@ def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float |
     # The low threshold admits weak responses connected to a strong edge.
     med = float(np.median(gray))
     k3 = np.ones((3, 3), np.uint8)
-    canny = cv2.dilate(cv2.Canny(gray, int(max(0, 0.66 * med)), int(min(255, 1.33 * med))),
-                       k3, iterations=2)
+    canny = cv2.dilate(
+        cv2.Canny(gray, int(max(0, 0.66 * med)), int(min(255, 1.33 * med))), k3, iterations=2
+    )
     # Fixed low thresholds retain low-contrast board edges that adaptive thresholds can miss.
     canny_low = cv2.dilate(cv2.Canny(gray, 20, 60), k3, iterations=2)
     # Use Otsu's threshold to propose contours around bright regions.
@@ -114,8 +121,8 @@ def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float |
 
     ref_bright = float(np.percentile(gray[::4, ::4], 95))
     best, best_score, best_rank = None, 0.0, 0.0
-    # Keep the six largest contours from each mask. A picture frame can dominate
-    # Canny while the board is visible only in a brightness mask.
+    # Keep the six largest contours from each mask. Strong background edges can
+    # dominate Canny while the board remains visible in a luminance mask.
     for mask, mode in masks:
         contours, _ = cv2.findContours(mask, mode, cv2.CHAIN_APPROX_SIMPLE)
         for c in sorted(contours, key=cv2.contourArea, reverse=True)[:6]:
@@ -128,7 +135,9 @@ def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float |
             if np.count_nonzero((hx <= 2) | (hy <= 2) | (hx >= sw - 3) | (hy >= sh - 3)) > 2:
                 continue
             # Intersect the four candidate side lines to recover the corners.
-            quad, score = _quad_from_hull(hull, gray, frame_area, min_area_frac, offset, step, mixed=pad > 0)
+            quad, score = _quad_from_hull(
+                hull, gray, frame_area, min_area_frac, offset, step, mixed=pad > 0
+            )
             if quad is None:
                 continue
             # Reserve space for brightness samples on both sides of each corner.
@@ -139,7 +148,9 @@ def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float |
                 continue
             # Score the candidate surface to distinguish the board from doors and windows.
             like = board_likeness(gray, quad, ref_bright, aspect)
-            if like < min_likeness or (colour is not None and like < 0.6 and _dark_and_coloured(colour, quad)):
+            if like < min_likeness or (
+                colour is not None and like < 0.6 and _dark_and_coloured(colour, quad)
+            ):
                 continue
             if pad and not plain_surface(colour, quad):
                 continue
@@ -150,7 +161,7 @@ def _search(gray: np.ndarray, min_area_frac: float, step: float, aspect: float |
                 # Observed support was 0.62–1.0 for paper and 0.42–0.56 for reflected light.
                 rank *= float(kernels.side_support(gray, quad, 2.0, 6.0, 48).mean())
             if pad and not _inside_frame(quad - pad, sw - 2 * pad, sh - 2 * pad):
-                rank *= 0.7     # Prefer support on all four sides
+                rank *= 0.7  # Prefer support on all four sides
             if rank > best_rank:
                 best, best_score, best_rank = quad, score, rank
     return best, best_score, best_rank
@@ -200,7 +211,9 @@ def _quad_from_hull(hull: np.ndarray, gray: np.ndarray, frame_area: float,
         support = kernels.side_support(gray, quad, offset, step, 48)
         if mixed and support.min() < 0.35 and np.count_nonzero(support >= 0.5) >= 2:
             # Allow reversed contrast when a shaded board borders a brighter surface.
-            support = np.maximum(support, kernels.side_support(cv2.bitwise_not(gray), quad, offset, step, 48))
+            support = np.maximum(
+                support, kernels.side_support(cv2.bitwise_not(gray), quad, offset, step, 48)
+            )
         if support.min() < 0.35:
             continue
         score = float(support.mean()) * (hull_area / q_area)
@@ -213,15 +226,17 @@ _PW, _PH = 64, 48
 _PATCH = np.float32([[0, 0], [_PW, 0], [_PW, _PH], [0, _PH]])
 
 
-def board_likeness(gray: np.ndarray, quad: np.ndarray, ref_bright: float,
-                   aspect: float | None = None) -> float:
+def board_likeness(
+    gray: np.ndarray, quad: np.ndarray, ref_bright: float, aspect: float | None = None
+) -> float:
     """Whiteboard-likeness of the inside of `quad`, about 0..1.6. ref_bright is the
     frame's 95th-percentile brightness; aspect is the known board shape, if any."""
     q = order_corners(np.float32(quad))
     c = q.mean(axis=0)
-    inner = (c + 0.85 * (q - c)).astype(np.float32)          # skip the frame
-    patch = cv2.warpPerspective(gray, cv2.getPerspectiveTransform(inner, _PATCH), (_PW, _PH),
-                                flags=cv2.INTER_AREA)
+    inner = (c + 0.85 * (q - c)).astype(np.float32)  # Exclude the board boundary
+    patch = cv2.warpPerspective(
+        gray, cv2.getPerspectiveTransform(inner, _PATCH), (_PW, _PH), flags=cv2.INTER_AREA
+    )
     # Compare board brightness with the brightest regions in the frame.
     med = float(np.median(patch))
     bright = min(1.0, med / max(ref_bright, 1.0)) ** 2
@@ -233,7 +248,8 @@ def board_likeness(gray: np.ndarray, quad: np.ndarray, ref_bright: float,
     not_window = 1.0 - 0.7 * min(1.0, max(0.0, blown - 0.4) / 0.4)
     dark = patch < 0.75 * med
     inner_cols, inner_rows = dark[:, 4:-4].mean(axis=0), dark[4:-4, :].mean(axis=1)
-    if max(inner_cols.max(), inner_rows.max()) > 0.9:     # window bar
+    # A dark stripe spanning the candidate can be a window bar.
+    if max(inner_cols.max(), inner_rows.max()) > 0.9:
         not_window *= 0.4
     # Sparse dark strokes; busy pictures are already penalised by texture.
     writing = 1.25 if 0.004 < dark.mean() < 0.2 else 1.0
@@ -245,7 +261,8 @@ def board_likeness(gray: np.ndarray, quad: np.ndarray, ref_bright: float,
     elif aspect is not None:
         shape = float(np.exp(-2.0 * abs(np.log(a / aspect))))
     else:
-        shape = 1.0 if 0.7 <= a <= 3.5 else 0.3            # doors are about 0.4
+        # Door candidates are often near a 0.4 width-to-height ratio.
+        shape = 1.0 if 0.7 <= a <= 3.5 else 0.3
     size = float(np.clip((cv2.contourArea(q) / (w * h) / 0.05) ** 0.15, 0.7, 1.3))
     return bright * smooth * not_window * shape * size * writing
 
@@ -254,7 +271,9 @@ def _dark_and_coloured(bgr: np.ndarray, quad: np.ndarray) -> bool:
     """A wooden door or cupboard: strongly coloured and under half the room's brightness.
     Measured: cupboard 0.64 and 0.30. Paper under a lamp 0.51 and 0.96, whiteboard 0.10 and
     0.59. A board must fail both, so a green chalkboard (about 0.4) still counts."""
-    patch = cv2.warpPerspective(bgr, cv2.getPerspectiveTransform(order_corners(np.float32(quad)), _PATCH), (_PW, _PH))
+    patch = cv2.warpPerspective(
+        bgr, cv2.getPerspectiveTransform(order_corners(np.float32(quad)), _PATCH), (_PW, _PH)
+    )
     value = patch[6:-6, 6:-6].max(axis=2).astype(np.float32)
     chroma = value - patch[6:-6, 6:-6].min(axis=2)
     room = np.percentile(bgr[::4, ::4].max(axis=2), 95)
@@ -286,7 +305,9 @@ def _trim(gray: np.ndarray, quad: np.ndarray):
         H = cv2.getPerspectiveTransform(turned, np.float32([[0, 0], [w, 0], [w, h], [0, h]]))
         patch = cv2.warpPerspective(gray, H, (w, h))
         pale = np.uint8(patch >= 0.72 * np.median(patch))
-        pale = cv2.morphologyEx(pale, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))[h * 2 // 3:]    # Close narrow gaps left by pen strokes
+        pale = cv2.morphologyEx(pale, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))[
+            h * 2 // 3 :
+        ]  # Close narrow gaps left by pen strokes
         x = np.flatnonzero(pale[0] & (pale.min(axis=0) == 0))
         if len(x) < 0.3 * w:
             continue
@@ -330,7 +351,9 @@ def _refine_colour(frame: np.ndarray, quad: np.ndarray) -> np.ndarray | None:
         normal /= np.linalg.norm(normal)
         points = a + (b - a) * t
         locations = points[:, None, :] + offsets[None, :, None] * normal
-        samples = cv2.remap(frame, locations, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        samples = cv2.remap(
+            frame, locations, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE
+        )
         colour = cv2.GaussianBlur(samples.astype(np.float32), (7, 3), 1.5)
         colour -= colour.mean(axis=2, keepdims=True)
         delta = np.median(colour[:, -6:] - colour[:, :6], axis=(0, 1))
@@ -430,7 +453,7 @@ def find_ranked(frame: np.ndarray, min_area_frac: float = 0.03, work_width: int 
                 return refined, best_score, best_rank
         if frame.ndim == 2:
             full = frame
-        elif won >= n_gray:   # Use the same contrast stretch so low-contrast edges pass refinement
+        elif won >= n_gray:  # Use the same contrast stretch so low-contrast edges pass refinement
             full = extra[won - n_gray][1](frame)
         else:
             full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -476,7 +499,9 @@ def find_board_second_look(frame: np.ndarray, min_area_frac: float = 0.03, work_
     h, w = frame.shape[:2]
     pad = round(0.04 * w)
     padded = cv2.copyMakeBorder(frame, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=(0, 0, 0))
-    quad, score, rank = find_ranked(padded, max(min_area_frac, 0.05), work_width, step, aspect=aspect, pad=pad)
+    quad, score, rank = find_ranked(
+        padded, max(min_area_frac, 0.05), work_width, step, aspect=aspect, pad=pad
+    )
     if quad is None:
         return None, 0.0, 0.0
     quad = np.clip(quad - pad, 0, [w - 1, h - 1]).astype(np.float32)

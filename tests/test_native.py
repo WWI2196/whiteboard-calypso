@@ -1,4 +1,5 @@
 """The C++ core and its Python twins must give the same answers."""
+
 import numpy as np
 import pytest
 import cv2
@@ -73,7 +74,9 @@ def test_compose(mode):
     h, w = 200, 300
     norm = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
     alpha = rng.integers(0, 256, (h, w), dtype=np.uint8)
-    gate = (rng.random((h, w)) > 0.5).astype(np.uint8) * rng.integers(0, 256, (h, w), dtype=np.uint8)
+    gate = (rng.random((h, w)) > 0.5).astype(np.uint8) * rng.integers(
+        0, 256, (h, w), dtype=np.uint8
+    )
     a = cpp.compose(norm, alpha, gate, 0.03, 0.16, 0.75, mode)
     b = twins.compose(norm, alpha, gate, 0.03, 0.16, 0.75, mode)
     assert np.max(np.abs(a.astype(int) - b.astype(int))) <= 1
@@ -97,7 +100,9 @@ def test_stable_update():
     still = rng.integers(0, 10, (gy, gx)).astype(np.int32)
     b1, r1, b2, r2 = board.copy(), raw.copy(), board.copy(), raw.copy()
     n1 = cpp.stable_update(b1, r1, cleaned, small, ys, xs, ys_s, xs_s, skip, objects, still, 5, 1.5)
-    n2 = twins.stable_update(b2, r2, cleaned, small, ys, xs, ys_s, xs_s, skip, objects, still, 5, 1.5)
+    n2 = twins.stable_update(
+        b2, r2, cleaned, small, ys, xs, ys_s, xs_s, skip, objects, still, 5, 1.5
+    )
     assert n1 == n2 > 0
     assert np.array_equal(b1, b2) and np.array_equal(r1, r2)
 

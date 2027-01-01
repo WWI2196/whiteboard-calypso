@@ -1,4 +1,5 @@
 """Single-user loopback preview for Docker Desktop. Camera access stays in the browser."""
+
 import argparse
 import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -13,6 +14,7 @@ from .settings import load
 
 class PreviewServer(HTTPServer):
     """Process one frame at a time. A new capture session starts with an empty board."""
+
     pipeline = None
     session = None
 
@@ -41,6 +43,7 @@ class PreviewServer(HTTPServer):
 
 class PreviewHandler(BaseHTTPRequestHandler):
     """Answers the page that uses the camera of the browser."""
+
     # Release the processing thread when the camera tab stops sending frames.
     timeout = 5
 

@@ -1,4 +1,5 @@
 """Viewing angle and distance from the board corners (H = K [r1 r2 t])."""
+
 import numpy as np
 import pytest
 

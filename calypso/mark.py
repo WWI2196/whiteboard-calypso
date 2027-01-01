@@ -6,6 +6,7 @@ are sorted TL, TR, BR, BL. A 4x magnifier follows the mouse.
 Keys: left click add | right click or u undo | c clear | , . one frame back / forward |
       n p one second forward / back | Enter or s save | q or Esc quit
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,7 +26,7 @@ class Marks:
 
     def __init__(self, scale: float = 1.0):
         """No points yet."""
-        self.scale = scale          # display px per frame px
+        self.scale = scale  # Display pixels per source frame pixel
         self.points: list[tuple[float, float]] = []
 
     def click(self, x_disp: float, y_disp: float) -> None:
@@ -57,9 +58,9 @@ def _draw(frame, marks: Marks, mouse, idx, fps, msg):
                         0.7, (0, 220, 255), 2, cv2.LINE_AA)
     if q is not None:
         cv2.polylines(vis, [(q * s).astype(np.int32)], True, (0, 220, 255), 1, cv2.LINE_AA)
-    big = magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None   # 4x magnifier
+    big = magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None  # Magnify the corner region four times
     if big is not None:
-        vis[10:10 + big.shape[0], vis.shape[1] - 10 - big.shape[1]:vis.shape[1] - 10] = big
+        vis[10 : 10 + big.shape[0], vis.shape[1] - 10 - big.shape[1] : vis.shape[1] - 10] = big
     t = idx / fps if fps else 0
     lines = [f"frame {idx} ({t:.1f} s)  points {len(marks.points)}/4",
              "click corners | u undo | c clear | , . frame | n p 1 s | Enter save | q quit", msg]

@@ -1,4 +1,5 @@
 """Board history: pre-erase snapshots, periodic states, rewind data and the lecture PDF."""
+
 import json
 import re
 import urllib.request
@@ -18,7 +19,9 @@ def written(n_lines, erased=()):
     b = np.full((600, 800, 3), 255, np.uint8)
     for i in range(n_lines):
         if i not in erased:
-            cv2.putText(b, LINES[i], (40, 100 + 130 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (30, 30, 30), 4)
+            cv2.putText(
+                b, LINES[i], (40, 100 + 130 * i), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (30, 30, 30), 4
+            )
     return b
 
 
@@ -40,7 +43,7 @@ def test_lost_fraction_ignores_small_shifts():
 
 def test_writing_only_adds_no_pre_erase():
     h = History(every_seconds=1000)
-    frames = [written(1 + k // 8) for k in range(32)]        # four lines, one by one
+    frames = [written(1 + k // 8) for k in range(32)]  # four lines, one by one
     assert "pre-erase" not in feed(h, frames)
 
 
@@ -50,8 +53,8 @@ def test_erasing_a_region_saves_the_board_before_it():
     assert feed(h, frames) == ["pre-erase"]
     snap = h.items[0]
     img = h.image(0)
-    before = ink_mask(img)[300 // 4:600 // 4]            # Erase the lines in the lower half
-    assert before.mean() > 0.02                           # The pre-erase snapshot still contains those lines
+    before = ink_mask(img)[300 // 4 : 600 // 4]  # Erase the lines in the lower half
+    assert before.mean() > 0.02  # The pre-erase snapshot still contains those lines
     assert snap.kind == "pre-erase"
 
 
@@ -70,8 +73,8 @@ def test_board_reset_is_not_an_erase():
 
 def test_periodic_snapshots_only_when_changed():
     h = History(every_seconds=2.0)
-    assert feed(h, [written(2)] * 40) == ["periodic"]          # Ten unchanged seconds add no snapshot
-    assert feed(h, [written(3)] * 12, t0=20) == ["periodic"]   # One new line adds one snapshot
+    assert feed(h, [written(2)] * 40) == ["periodic"]  # Ten unchanged seconds add no snapshot
+    assert feed(h, [written(3)] * 12, t0=20) == ["periodic"]  # One new line adds one snapshot
 
 
 def test_dark_mode_ink():
@@ -93,10 +96,10 @@ def test_pdf_structure():
     pdf = write_pdf(pages)
     assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
     xref = int(re.search(rb"startxref\n(\d+)", pdf).group(1))
-    assert pdf[xref:xref + 4] == b"xref"
+    assert pdf[xref : xref + 4] == b"xref"
     offsets = [int(x) for x in re.findall(rb"(\d{10}) 00000 n", pdf)]
-    for k, off in enumerate(offsets, 1):                       # Each PDF offset points to its object
-        assert pdf[off:off + len(f"{k} 0 obj")] == f"{k} 0 obj".encode()
+    for k, off in enumerate(offsets, 1):  # Each PDF offset points to its object
+        assert pdf[off : off + len(f"{k} 0 obj")] == f"{k} 0 obj".encode()
     assert b"/Count 2" in pdf and pdf.count(b"/DCTDecode") == 2
     assert pages[0][0] in pdf
 
@@ -115,21 +118,21 @@ def test_pipeline_write_then_erase_takes_pre_erase_snapshot():
     """Camera scene: the board is written, then the bottom two lines are wiped."""
     full = board_image()
     wiped = full.copy()
-    wiped[440:800, 140:1080] = 245                 # erase the 2nd and 3rd lines
+    wiped[440:800, 140:1080] = 245  # erase the 2nd and 3rd lines
     pipe = _pipeline()
     t = 0.0
-    for k in range(48):                            # 4 s at 12 fps, written board
+    for k in range(48):  # 4 s at 12 fps, written board
         pipe.process(render(QUAD_30, board=full, seed=k).frame, now=t)
         t += 1 / 12
     kinds = []
-    for k in range(60):                            # 5 s, wiped
+    for k in range(60):  # 5 s, wiped
         r = pipe.process(render(QUAD_30, board=wiped, seed=100 + k).frame, now=t)
         t += 1 / 12
         kinds.append(r.saved)
     assert "pre-erase" in kinds
     snap = pipe.history.image([i.kind for i in pipe.history.items].index("pre-erase"))
     h = snap.shape[0]
-    assert ink_mask(snap)[int(0.5 * h / 4):int(0.85 * h / 4)].mean() > 0.01   # Recover the erased lines from history
+    assert ink_mask(snap)[int(0.5 * h / 4):int(0.85 * h / 4)].mean() > 0.01  # Recover the erased lines from history
 
 
 def test_server_history_endpoints():

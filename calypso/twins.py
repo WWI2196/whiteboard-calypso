@@ -9,6 +9,7 @@ and OpenCV. They have two jobs:
 
 Keep the maths identical when changing either side.
 """
+
 from __future__ import annotations
 
 import cv2
@@ -32,8 +33,9 @@ def _inward_normal(a, b, centre, unit_first: bool):
     return np.array([nx, ny])
 
 
-def side_support(gray: np.ndarray, quad: np.ndarray, offset: float, step: float,
-                 samples: int = 48) -> np.ndarray:
+def side_support(
+    gray: np.ndarray, quad: np.ndarray, offset: float, step: float, samples: int = 48
+) -> np.ndarray:
     """Fraction of points on each side where inside - outside >= step."""
     q = np.asarray(quad, np.float32).astype(np.float64)
     h, w = gray.shape
@@ -71,8 +73,9 @@ def fit_line_huber(pts: np.ndarray, c: float = 1.0, iterations: int = 10) -> np.
     return np.array([mx, my, vx, vy])
 
 
-def refine_quad(gray: np.ndarray, quad: np.ndarray, search: int = 8, samples: int = 60,
-                min_step: float = 8.0) -> np.ndarray | None:
+def refine_quad(
+    gray: np.ndarray, quad: np.ndarray, search: int = 8, samples: int = 60, min_step: float = 8.0
+) -> np.ndarray | None:
     """Snap each side to the strongest inside-minus-outside step within +-search px along
     its normal, Huber-fit a line, re-intersect. None when not trustworthy."""
     q = np.asarray(quad, np.float32).astype(np.float64)
@@ -84,14 +87,16 @@ def refine_quad(gray: np.ndarray, quad: np.ndarray, search: int = 8, samples: in
     for i in range(4):
         a, b = q[i], q[(i + 1) % 4]
         n = _inward_normal(a, b, centre, unit_first=True)
-        p = a[None, :] + (b - a)[None, :] * t[:, None]                    # (S, 2)
+        p = a[None, :] + (b - a)[None, :] * t[:, None]  # (S, 2)
         prof_pts = p[:, None, :] + offs[None, :, None] * n[None, None, :]  # (S, L, 2)
         r = np.rint(prof_pts)
-        inside = ((r[..., 0] >= 0) & (r[..., 1] >= 0) & (r[..., 0] < w) & (r[..., 1] < h)).all(axis=1)
+        inside = ((r[..., 0] >= 0) & (r[..., 1] >= 0) & (r[..., 0] < w) & (r[..., 1] < h)).all(
+            axis=1
+        )
         if not inside.any():
             return None
         rr = r[inside].astype(int)
-        prof = gray[rr[..., 1], rr[..., 0]].astype(np.float32)           # outside -> inside
+        prof = gray[rr[..., 1], rr[..., 0]].astype(np.float32)  # outside -> inside
         steps = prof[:, 2:] - prof[:, :-2]
         k = steps.argmax(axis=1)
         best = steps[np.arange(len(k)), k]

@@ -266,644 +266,760 @@ The WebXR session flow is adapted from vr-barebones.html in immersive-web/webxr-
 <div role="status" id="notice"></div>
 <script>
 (() => {
-'use strict';
-const $ = (id) => document.getElementById(id);
-const canvas = $('view'), ctx = canvas.getContext('2d');
-const hud = $('hud'), msg = $('msg');
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const canvas = $('view'), ctx = canvas.getContext('2d');
+  const hud = $('hud'), msg = $('msg');
 
-// Clock offset
-let offset = 0;   // Server time minus client time, in milliseconds
-// Sample the server clock five times. Use the shortest round trip to reduce delay error.
-async function syncClock() {
-  let best = Infinity;
-  for (let i = 0; i < 5; i++) {
-    const t0 = Date.now();
-    try {
-      const r = await fetch('time', { cache: 'no-store' });
-      const { t } = await r.json();
-      const t1 = Date.now();
-      if (t1 - t0 < best) { best = t1 - t0; offset = t - (t0 + t1) / 2; }
-    } catch (e) { /* retried on the next sync */ }
-  }
-}
+  // Clock offset
+  let offset = 0;  // Server time minus client time, in milliseconds
 
-// Board appearance
-// Apply the selected style to display, VR, copies and downloads.
-// Use blend modes for Safari compatibility.
-const LOOKS = {
-  Natural: null,
-  Vivid(g, img) {
-    g.globalCompositeOperation = 'multiply'; g.drawImage(img, 0, 0);
-    tint(g, 'color-dodge', '#0c0c0c');                                // Preserve the white background
-  },
-  Warm(g) { tint(g, 'multiply', '#fff3dc'); },
-  Dark(g, img) {
-    tint(g, 'difference', '#ffffff');
-    g.globalCompositeOperation = 'color'; g.drawImage(img, 0, 0);     // Preserve marker hue
-    tint(g, 'screen', '#1a1f27');
-  },
-};
-function tint(g, mode, colour) {
-  g.globalCompositeOperation = mode; g.fillStyle = colour;
-  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
-}
-let look = 'Natural';
-try { look = localStorage.getItem('calypso-look') || look; } catch { /* storage blocked */ }
-if (!Object.hasOwn(LOOKS, look)) look = 'Natural';
-const styledCanvas = document.createElement('canvas');
-function styled(img) {
-  if (!img || !LOOKS[look]) return img;
-  if (styledCanvas.width !== img.width || styledCanvas.height !== img.height) {
-    styledCanvas.width = img.width; styledCanvas.height = img.height;
-  }
-  const g = styledCanvas.getContext('2d');
-  g.globalCompositeOperation = 'copy'; g.drawImage(img, 0, 0);
-  LOOKS[look](g, img);
-  return styledCanvas;
-}
-for (const name in LOOKS) $('look').add(new Option(name, name));
-$('look').value = look;
-function setLook(name) {
-  look = $('look').value = name;
-  try { localStorage.setItem('calypso-look', name); } catch { /* storage blocked */ }
-  shown = styled(source); ++version; draw();
-}
-$('look').onchange = () => setLook($('look').value);
-
-// Live frames
-let live = null, source = null;     // Latest live bitmap and currently selected source, respectively
-let shown = null;                   // Source bitmap with the selected style applied
-let seq = 0, status = '', proc = 0, angle = '';
-const lat = [], arrivals = [];
-let version = 0;   // Increment on display updates so each WebGL view knows when to upload the texture
-
-// Use smaller JPEGs when the connection cannot deliver full frames promptly.
-const SHARE = [1, .44, .23];        // Transfer size relative to the full JPEG
-let small = 0, slow = 0;            // Selected size and measured milliseconds per byte
-function chooseSize(bytes, ms) {
-  slow = slow ? .8 * slow + .2 * ms / bytes : ms / bytes;
-  const full = bytes / SHARE[small] * slow;                    // Estimated full-frame transfer time, in milliseconds
-  const fits = (size) => full * SHARE[size] < (size < small ? 50 : 70);
-  small = fits(0) ? 0 : fits(1) ? 1 : 2;
-}
-
-// Keep one long-poll request in flight to avoid queuing stale frames.
-async function pollFrames() {
-  for (;;) {
-    try {
-      const r = await fetch(`frame.jpg?after=${seq}&small=${small}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
-      if (r.status === 204) {
-        if (live && Date.now() - arrivals.at(-1) > 3000) {
-          // A restarted sender begins again at sequence 1.
-          const state = await (await fetch('state.json', { cache: 'no-store', signal: AbortSignal.timeout(6000) })).json();
-          if (state.seq < seq) seq = 0;
+  // Use the shortest of five round trips to reduce error from network delay.
+  async function syncClock() {
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const t0 = Date.now();
+      try {
+        const r = await fetch('time', { cache: 'no-store' });
+        const { t } = await r.json();
+        const t1 = Date.now();
+        if (t1 - t0 < best) {
+          best = t1 - t0;
+          offset = t - (t0 + t1) / 2;
         }
-        continue;
-      }
-      if (!r.ok) throw new Error(r.status);
-      const t = parseFloat(r.headers.get('X-Calypso-T'));
-      seq = parseInt(r.headers.get('X-Calypso-Seq'), 10);
-      status = r.headers.get('X-Calypso-Status') || '';
-      proc = parseFloat(r.headers.get('X-Calypso-Proc') || '0');
-      angle = r.headers.get('X-Calypso-Angle') || '';
-      const started = performance.now(), blob = await r.blob();
-      chooseSize(blob.size, performance.now() - started);
-      const bmp = await createImageBitmap(blob);
-      const now = Date.now();
-      lat.push(now + offset - t); if (lat.length > 30) lat.shift();
-      arrivals.push(now); if (arrivals.length > 30) arrivals.shift();
-      if (live) live.close?.();
-      live = bmp;
-      if (!rewound) { source = live; shown = styled(live); ++version; draw(); }
-      msg.hidden = true; updateHud();
-    } catch (e) {
-      small = 2;                    // Fall back to the smallest frame size after a frame request fails
-      if (!shown) msg.textContent = 'Waiting for the camera. Reconnecting…';
-      await new Promise((res) => setTimeout(res, 1000));
+      } catch (e) { /* retried on the next sync */ }
     }
   }
-}
 
-function median(a) { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; }
-// Status and diagnostic panel
-function updateHud() {
-  $('backLive').hidden = !rewound || !historyPanel.hidden;
-  const elapsed = arrivals.at(-1) - arrivals[0];
-  const fps = elapsed > 0 ? 1000 * (arrivals.length - 1) / elapsed : 0;
-  const held = ['occluded','outlier','holding','lost','black'].includes(status);
-  const stale = !live || Date.now() - arrivals.at(-1) > 3000;
-  const [mode, text] = rewound ? ['saved', 'Saved board']
-    : stale ? ['offline', live ? 'Reconnecting' : 'Connecting']
-    : held ? ['held', 'Last clear board'] : ['live', status === 'manual' ? 'Live · Manual' : 'Live'];
-  if ($('state').textContent !== text) {
-    $('state').dataset.mode = mode;
-    $('state').textContent = text;
+  // Board appearance
+  // Apply the selected style to display, VR, copies and downloads.
+  // Use blend modes for Safari compatibility.
+  const LOOKS = {
+    Natural: null,
+    Vivid(g, img) {
+      g.globalCompositeOperation = 'multiply';
+      g.drawImage(img, 0, 0);
+      tint(g, 'color-dodge', '#0c0c0c');                                // Preserve the white background
+    },
+    Warm(g) { tint(g, 'multiply', '#fff3dc'); },
+    Dark(g, img) {
+      tint(g, 'difference', '#ffffff');
+      g.globalCompositeOperation = 'color';
+      g.drawImage(img, 0, 0);     // Preserve marker hue
+      tint(g, 'screen', '#1a1f27');
+    },
+  };
+  function tint(g, mode, colour) {
+    g.globalCompositeOperation = mode;
+    g.fillStyle = colour;
+    g.fillRect(0, 0, g.canvas.width, g.canvas.height);
   }
-  if (!hud.hidden) {
-    $('setup').hidden = stale || held || !quality;
-    $('stream').textContent = stale ? 'Waiting for the next camera frame'
-      : [held ? 'Waiting for a clear view' : 'Live camera', Math.round(median(lat)) + ' ms latency', fps.toFixed(1) + ' fps',
-          proc > 0 && Math.round(proc) + ' ms processing', !quality && angle && angle + '° view'].filter(Boolean).join('   ·   ')
-        + (device ? '\n' + device : '');
-  }
-}
-let quality = null, device = '', inspecting = false;
-// Fetch quality and viewing angle only while the information panel is open.
-async function refreshSetup() {
-  if (hud.hidden || inspecting) return;
-  inspecting = true;
-  try {
-    const state = await (await fetch('state.json', {cache:'no-store'})).json();
-    quality = state.quality;
-    device = state.device || '';
-    if (quality) {
-      $('pixels').textContent = quality.width + ' × ' + quality.height + ' px';
-      $('focus').textContent = quality.focus;
-      $('limit').hidden = !quality.limited || quality.hint.startsWith('Fine pen');
-      $('lightbar').firstElementChild.style.width = (quality.light / 2.55) + '%';
-      $('light').textContent = quality.light + ' / 255';
-      $('glare').textContent = (quality.glare * 100).toFixed(1) + '%';
-      $('angle').textContent = quality.angle == null ? 'Unknown' : '≈ ' + quality.angle + '°';
-      $('guide').textContent = quality.hint;
-      $('pixels').title = quality.limited ? 'Fine pen detail is limited at this resolution' : 'Camera pixels across the board';
+  let look = 'Natural';
+  try { look = localStorage.getItem('calypso-look') || look; } catch { /* storage blocked */ }
+  if (!Object.hasOwn(LOOKS, look)) look = 'Natural';
+  const styledCanvas = document.createElement('canvas');
+  function styled(img) {
+    if (!img || !LOOKS[look]) return img;
+    if (styledCanvas.width !== img.width || styledCanvas.height !== img.height) {
+      styledCanvas.width = img.width;
+      styledCanvas.height = img.height;
     }
-  } catch { quality = null; }
-  finally { inspecting = false; updateHud(); }
-}
-setInterval(refreshSetup, 1000);
-setInterval(updateHud, 250);
-$('closeSetup').onclick = () => { $('info').click(); $('info').focus(); };
-$('info').onclick = () => {
-  if (hud.hidden && !reader.hidden && matchMedia('(max-width:800px)').matches) setReader(false);
-  if (hud.hidden && !historyPanel.hidden && matchMedia('(max-height:490px)').matches) $('browse').click();
-  hud.hidden = !hud.hidden;
-  quality = null; refreshSetup();
-  $('info').setAttribute('aria-expanded', String(!hud.hidden));
-  updateHud();
-};
-const full = $('fullscreen');
-full.hidden = !document.fullscreenEnabled;
-full.onclick = async () => {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen();
-  } catch { full.hidden = true; }
-};
-document.addEventListener('fullscreenchange', () => {
-  full.title = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
-  full.setAttribute('aria-label', full.title);
-  full.setAttribute('aria-pressed', String(!!document.fullscreenElement));
-});
-// Only the host computer can select a camera. Other clients receive HTTP 403.
-async function showCameras(answer) {
-  const menu = $('cameras');
-  try {
-    const r = await answer, {now, cameras} = r.ok ? await r.json() : {cameras: []};
-    menu.replaceChildren(...cameras.map(([i, name]) =>
-      new Option(/realsense/i.test(name) ? 'RealSense ' + (name.endsWith('RGB') ? 'RGB' : 'depth') : name, i, false, i === now)));
-    menu.hidden = cameras.length < 2;
-  } catch { menu.hidden = true; }
-  menu.disabled = false;
-}
-$('cameras').onchange = async () => {
-  const menu = $('cameras'), wanted = menu.value;
-  menu.disabled = true; notify('Changing the camera');
-  await showCameras(fetch('camera?id=' + wanted, {method: 'POST'}));
-  notify(menu.value === wanted ? 'Camera changed' : 'That camera gives no picture');
-};
-if (['localhost', '127.0.0.1'].includes(location.hostname)) {
-  const look = () => { if (!$('cameras').disabled) showCameras(fetch('cameras.json')); };
-  look(); addEventListener('focus', look);        // Refresh camera choices on focus to detect newly connected devices
-}
-let noticeTimer;
-function notify(message) {
-  clearTimeout(noticeTimer);
-  $('notice').textContent = message;
-  noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 2300);
-}
-function boardPNG() {
-  // Freeze the displayed image before the next frame closes its bitmap.
-  const image = document.createElement('canvas');
-  image.width = shown.width; image.height = shown.height;
-  image.getContext('2d').drawImage(shown, 0, 0);
-  return new Promise((resolve, reject) => {
-    image.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG encoding failed')));
-  });
-}
-$('copy').hidden = !(window.isSecureContext && navigator.clipboard?.write && window.ClipboardItem);
-$('copy').onclick = async () => {
-  if (!shown) return;
-  try {
-    await navigator.clipboard.write([new ClipboardItem({'image/png':boardPNG()})]);
-    notify('Board image copied');
-  } catch { notify('Copy unavailable. Use Save image instead.'); }
-};
-$('save').onclick = async () => {
-  if (!shown) return;
-  try {
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(await boardPNG());
-    link.download = 'Calypso-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  } catch { notify('Could not save the board image'); }
-};
-
-// Zoom and pan
-let zoom = 1, panX = 0, panY = 0;  // Map board pixels to the screen using fit × zoom, followed by translation
-function fitScale() {
-  if (!shown) return 1;
-  const pad = Math.min(36 * devicePixelRatio, .048 * Math.min(canvas.width, canvas.height));
-  return Math.min((canvas.width - pad) / shown.width, (canvas.height - pad) / shown.height);
-}
-function draw() {
-  const dpr = window.devicePixelRatio || 1;
-  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  lens.disabled = $('copy').disabled = $('save').disabled = !shown;
-  if (!shown) detailCtx.clearRect(0, 0, detail.width, detail.height);
-  const level = reader.hidden ? zoom : magnification;
-  $('in').disabled = !shown || level >= (reader.hidden ? 12 : 4);
-  $('out').disabled = !shown || level <= (reader.hidden ? 1 : .5);
-  $('percent').value = Math.round(level * 100) + '%';
-  canvas.classList.toggle('zoomed', zoom > 1);
-  if (!shown) return;
-  const s = fitScale() * zoom;
-  const maxX = Math.max(0, (shown.width * s - w) / 2);
-  const maxY = Math.max(0, (shown.height * s - h) / 2);
-  panX = Math.max(-maxX, Math.min(maxX, panX));
-  panY = Math.max(-maxY, Math.min(maxY, panY));
-  const x = (w - shown.width * s) / 2 + panX, y = (h - shown.height * s) / 2 + panY;
-  ctx.imageSmoothingQuality = 'high';
-  // Draw the frame outside the scan so copied and saved images contain only the board.
-  ctx.fillStyle = '#d9dade';
-  ctx.fillRect(x-dpr, y-dpr, shown.width*s+2*dpr, shown.height*s+2*dpr);
-  ctx.drawImage(shown, x, y, shown.width * s, shown.height * s);
-  if (!reader.hidden) drawReading(x, y, s, dpr);
-}
-function zoomAt(factor, cx, cy) {   // Keep the board point under (cx, cy) fixed during zoom
-  if (!reader.hidden) {
-    magnification = Math.max(.5, Math.min(4, magnification * factor));
+    const g = styledCanvas.getContext('2d');
+    g.globalCompositeOperation = 'copy';
+    g.drawImage(img, 0, 0);
+    LOOKS[look](g, img);
+    return styledCanvas;
+  }
+  for (const name in LOOKS) $('look').add(new Option(name, name));
+  $('look').value = look;
+  function setLook(name) {
+    look = $('look').value = name;
+    try { localStorage.setItem('calypso-look', name); } catch { /* storage blocked */ }
+    shown = styled(source);
+    ++version;
     draw();
-    return;
   }
-  const nz = Math.min(12, Math.max(1, zoom * factor));
-  const f = nz / zoom;
-  const w = canvas.width, h = canvas.height;
-  panX = (cx - w / 2) - f * (cx - w / 2 - panX);
-  panY = (cy - h / 2) - f * (cy - h / 2 - panY);
-  zoom = nz;
-  if (zoom === 1) { panX = 0; panY = 0; }
-  draw();
-}
-function resetView() { zoom = 1; panX = 0; panY = 0; draw(); }
-// Keep the reading position in board coordinates across resize and history changes.
-const lens = $('lens'), reader = $('reader'), detail = $('detail');
-const detailCtx = detail.getContext('2d');
-let extent = [.4,.1];
-let centre = [.5,.5], strip = null, lines = [], active = -1, magnification = 1;
-// Find writing lines on demand. Keep the selected crop stable until the viewer
-// changes it, including while the board is covered.
-function findLines() {
-  if (!shown) return [];
-  const sample = document.createElement('canvas');
-  const scale = Math.min(1, 640 / Math.max(shown.width, shown.height));
-  const w = sample.width = Math.max(1, Math.round(shown.width * scale));
-  const h = sample.height = Math.max(1, Math.round(shown.height * scale));
-  const scan = sample.getContext('2d', {willReadFrequently:true});
-  scan.drawImage(shown, 0, 0, w, h);
-  const data = scan.getImageData(0, 0, w, h).data;
-  const rim = Math.ceil(.028 * Math.min(w,h));
-  let black = 0;
-  for (let i=0; i<data.length; i+=64) if (data[i+1] < 105) ++black;
-  const dark = black > data.length / 128;
-  // Bridge short gaps between letters and accents. Keep distinct text groups
-  // that share a row.
-  const marks = new Uint8Array(w*h), ink = new Uint8Array(w*h);
-  const reach = Math.max(3,Math.round(.017*w));
-  for (let y=rim; y<h-rim; ++y) {
-    for (let x=rim; x<w-rim; ++x) {
-      const p = y*w+x, i = p*4;
-      if (dark ? Math.max(data[i],data[i+1],data[i+2]) > 140
-               : Math.min(data[i],data[i+1],data[i+2]) < 158) {
-        ink[p] = 1;
-        marks.fill(1, Math.max(y*w+1,p-reach), Math.min((y+1)*w-1,p+reach+1));
-      }
-    }
-  }
-  const regions = [], pending = [];
-  for (let start=0; start<marks.length; ++start) {
-    if (!marks[start]) continue;
-    let l=w, r=0, t=h, b=0, count=0;
-    pending.push(start);
-    marks[start] = 0;
-    while (pending.length) {
-      const p=pending.pop(), x=p%w, y=Math.floor(p/w);
-      if (ink[p]) {
-        l=Math.min(l,x); r=Math.max(r,x); t=Math.min(t,y); b=Math.max(b,y);
-        ++count;
-      }
-      for (let dy=-3; dy<=3; ++dy) for (let dx=-1; dx<=1; ++dx) {
-        const k=p+dy*w+dx;
-        if (marks[k]) { marks[k]=0; pending.push(k); }
-      }
-    }
-    const width=r-l+1, height=b-t+1;
-    if (width < Math.max(8, .017*w) || height < 2 || count < 18 || height > .2*h) continue;
-    const score=Math.min(1,count/110)*Math.min(width,.4*w)/Math.max(height,5);
-    regions.push({x:(l+r+1)/(2*w), y:(t+b+1)/(2*h), width:width/w, height:height/h, score});
-  }
-  return regions.sort((a,b) => a.y-b.y || a.x-b.x);
-}
-function nearest(x,y) {
-  let index=-1, distance=Infinity;
-  lines.forEach((line,i) => {
-    const d=Math.hypot(Math.max(0,Math.abs(x-line.x)-line.width/2), y-line.y);
-    if (d<distance) { distance=d; index=i; }
-  });
-  return index;
-}
-function selectLine(i) {
-  active=i;
-  const line=lines[i];
-  extent=[Math.min(.45,Math.max(.12,line.width*1.22)), Math.max(.095,line.height*1.85)];
-  magnification=1;
-  readAt(line.x,line.y);
-}
-// When no position is supplied, select the clearest line.
-function locateLine(x,y) {
-  lines=findLines();
-  if (x == null) {
-    if (lines.length) return selectLine(lines.reduce((best,line,i) => line.score>lines[best].score ? i : best, 0));
-    active=-1; magnification=1; extent=[.4,.1];
-    return readAt(.5,.5);
-  }
-  const i=nearest(x,y), line=lines[i];
-  if (line && Math.abs(line.y-y)<.06 && Math.abs(line.x-x)<line.width/2+.045) {
-    selectLine(i);
-    if (line.width>.4) readAt(x,line.y);
-  } else readAt(x,y,true);
-}
-function stepLine(step) {
-  lines=findLines();
-  if (!lines.length) { active=-1; readAt(...centre); return; }
-  const i=nearest(...centre);
-  selectLine((i+step+lines.length)%lines.length);
-}
-function readAt(x,y,manual=false) {
-  centre = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
-  if (manual) active=-1;
-  $('position').textContent=active<0 ? 'Free view' : 'Line '+(active+1)+' of '+lines.length;
-  $('prevLine').disabled=$('nextLine').disabled=lines.length<2;
-  draw();
-}
-$('prevLine').onclick=() => stepLine(-1);
-$('nextLine').onclick=() => stepLine(1);
-$('findFine').onclick=() => locateLine();
-$('closeRead').onclick=() => { setReader(false); lens.focus(); };
-function drawReading(x, y, scale, dpr) {
-  const w = Math.round(detail.clientWidth * dpr), h = Math.round(detail.clientHeight * dpr);
-  if (!w || !h) return;
-  if (w !== detail.width || h !== detail.height) { detail.width = w; detail.height = h; }
-  // Fit the line in both dimensions. Recompute after rotation or resize.
-  const fit = Math.min(w / (shown.width*extent[0]), h / (shown.height*extent[1]));
-  const factor = Math.max(w/shown.width, h/shown.height, fit*magnification);
-  const sw = w / factor, sh = h / factor;
-  const sx = Math.max(0, Math.min(shown.width - sw, centre[0] * shown.width - sw / 2));
-  const sy = Math.max(0, Math.min(shown.height - sh, centre[1] * shown.height - sh / 2));
-  strip = [sw / shown.width, sh / shown.height];
-  detailCtx.imageSmoothingQuality = 'high';
-  detailCtx.drawImage(shown, sx, sy, sw, sh, 0, 0, w, h);
-  ctx.save();
-  ctx.lineWidth = dpr * 4;
-  ctx.strokeStyle = '#ffffffb0';
-  ctx.strokeRect(x + sx * scale, y + sy * scale, sw * scale, sh * scale);
-  ctx.lineWidth = dpr * 2;
-  ctx.strokeStyle = '#2056d4';
-  ctx.strokeRect(x + sx * scale, y + sy * scale, sw * scale, sh * scale);
-  ctx.restore();
-}
-function setReader(open) {
-  if (open && !shown) return;
-  if (open && !historyPanel.hidden) $('browse').click();
-  if (open && matchMedia('(max-width:800px)').matches && !hud.hidden) $('info').click();
-  reader.hidden = !open;
-  lens.setAttribute('aria-pressed', String(open));
-  canvas.classList.toggle('reading', open);
-  $('zoom').setAttribute('aria-label', open ? 'Reading strip zoom' : 'Board zoom');
-  $('percent').setAttribute('aria-label', open ? 'Zoom relative to the selected line' : 'Zoom level');
-  if (open) { resetView(); locateLine(); } else draw();
-}
-lens.onclick = () => setReader(reader.hidden);
-function point(e, snap = false) {
-  if (!shown || reader.hidden) return;
-  const s = fitScale();
-  const dpr = devicePixelRatio || 1;
-  (snap ? locateLine : (x,y) => readAt(x,y,true))(.5 + (e.offsetX * dpr - canvas.width/2) / (shown.width * s),
-         .5 + (e.offsetY * dpr - canvas.height/2) / (shown.height * s));
-}
-let drag = null, dragOrigin = null;
-detail.onpointerdown = e => {
-  if (!strip) return;
-  detail.setPointerCapture(e.pointerId);
-  drag = [e.clientX, e.clientY, ...centre];
-};
-detail.onpointermove = e => {
-  if (!drag) return;
-  readAt(drag[2] - strip[0] * (e.clientX - drag[0]) / detail.clientWidth,
-         drag[3] - strip[1] * (e.clientY - drag[1]) / detail.clientHeight, true);
-};
-detail.onlostpointercapture = () => { drag = null; };
-new ResizeObserver(draw).observe(detail);
+  $('look').onchange = () => setLook($('look').value);
 
-const pointers = new Map();
-let pinch0 = 0, lastTap = 0;
-canvas.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  const dpr = window.devicePixelRatio || 1;
-  zoomAt(Math.exp(-e.deltaY * 0.0015), e.offsetX * dpr, e.offsetY * dpr);
-}, { passive: false });
-canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  if (!reader.hidden) {
-    dragOrigin=[e.clientX,e.clientY];
-    point(e, true);
-    return;
-  }
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
-  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); }
-  const now = performance.now();
-  if (e.pointerType === 'touch' && pointers.size === 1 && lastTap && now - lastTap < 300) resetView();
-  lastTap = pointers.size === 1 ? now : 0;
-});
-canvas.addEventListener('pointermove', (e) => {
-  if (!reader.hidden && canvas.hasPointerCapture(e.pointerId)) {
-    if (dragOrigin && Math.hypot(e.clientX-dragOrigin[0], e.clientY-dragOrigin[1]) > 5) point(e);
-    return;
-  }
-  if (!pointers.has(e.pointerId)) return;
-  const dpr = window.devicePixelRatio || 1;
-  const prev = pointers.get(e.pointerId);
-  pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
-  if (pointers.size === 1) {
-    panX += (e.offsetX - prev[0]) * dpr; panY += (e.offsetY - prev[1]) * dpr; draw();
-  } else if (pointers.size === 2) {
-    const [a, b] = [...pointers.values()];
-    const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-    if (pinch0 > 0) zoomAt(d / pinch0, (a[0] + b[0]) / 2 * dpr, (a[1] + b[1]) / 2 * dpr);
-    pinch0 = d;
-  }
-});
-const up = (e) => { pointers.delete(e.pointerId); pinch0 = 0; };
-canvas.addEventListener('pointerup', up);
-canvas.addEventListener('pointercancel', up);
-canvas.addEventListener('dblclick', resetView);
-new ResizeObserver(draw).observe(canvas);
-$('in').onclick = () => zoomAt(1.25, canvas.width / 2, canvas.height / 2);
-$('out').onclick = () => zoomAt(.8, canvas.width / 2, canvas.height / 2);
-addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'd' && !e.repeat && !room) lens.click();
-  if (e.key === 'Escape') {
-    if (room) setRoom(false);
-    else if (!reader.hidden) setReader(false);
-    else if (!historyPanel.hidden) $('browse').click();
-    else if (!hud.hidden) $('info').click();
-    else resetView();
-  }
-  if (!reader.hidden && (e.key === ',' || e.key === '.')) stepLine(e.key === ',' ? -1 : 1);
-  if (!reader.hidden && e.key.startsWith('Arrow') && e.target !== tl) {
-    e.preventDefault();
-    const step = e.shiftKey ? .05 : .01;
-    readAt(centre[0] + step * ((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')),
-           centre[1] + step * ((e.key === 'ArrowDown') - (e.key === 'ArrowUp')), true);
-  }
-  if (e.key === '0') $('reset').click();
-  if (e.key === '+' || e.key === '=') zoomAt(1.25, canvas.width / 2, canvas.height / 2);
-  if (e.key === '-') zoomAt(0.8, canvas.width / 2, canvas.height / 2);
-  if (e.key === '[' || e.key === ']') stepHistory(e.key === '[' ? -1 : 1);
-  if (e.key === 'h') $('info').click();
-  if (e.key === 'v' && !e.repeat) $('room').click();
-  if (e.key === 'k') { const all = Object.keys(LOOKS); setLook(all[(all.indexOf(look) + 1) % all.length]); }
-  if (e.key === 'r' && !e.repeat && !e.metaKey && !e.ctrlKey && room) $('film').click();
-  if (e.key === 'n' && room) setScene((scene + 1) % SCENES.length);
-});
-$('reset').onclick = () => { setReader(false); resetView(); };
+  // Live frames
+  let live = null, source = null;  // Latest live bitmap and selected source
+  let shown = null;                // Source bitmap with the selected style applied
+  let seq = 0, status = '', proc = 0, angle = '';
+  const lat = [], arrivals = [];
+  // WebGL uses this version to upload textures only when the displayed image changes.
+  let version = 0;
 
-// Board history
-let rewound = false, entries = [], request = 0, selectedId = null;
-const tl = $('tl'), tlLabel = $('tl-label');
-const gallery = $('gallery'), historyPanel = $('history');
-let galleryKey = '';
-function renderGallery() {
-  if (historyPanel.hidden) return;
-  const key = entries.map(e => e.id + '-' + e.t).join(',');
-  if (galleryKey !== key) {
-    galleryKey = key;
-    const names = {'pre-erase':'Before erase', writing:'New notes', periodic:'Auto', manual:'Saved'};
-    const old = new Map([...gallery.children].map(b => [b.dataset.key, b]));
-    for (const entry of entries) {
-      const id = String(entry.id);
-      const key = id + '-' + entry.t;
-      if (old.delete(key)) continue;
-      const button = document.createElement('button');
-      button.dataset.id = id;
-      button.dataset.key = key;
-      const image = new Image();
-      image.loading = 'lazy'; image.alt = ''; image.src = 'history/' + id + '.jpg?preview=1&t=' + entry.t;
-      const line = document.createElement('span'), time = document.createElement('time');
-      time.textContent = entry.clock;
-      line.append(time, names[entry.kind] || 'Board');
-      button.append(image, line);
-      button.onclick = () => showEntry(entries.findIndex(e => e.id === entry.id));
-      gallery.appendChild(button);
+  // Use smaller JPEGs when the connection cannot deliver full frames promptly.
+  const SHARE = [1, .44, .23];        // Transfer size relative to the full JPEG
+  let small = 0, slow = 0;            // Selected size and measured milliseconds per byte
+  function chooseSize(bytes, ms) {
+    slow = slow ? .8 * slow + .2 * ms / bytes : ms / bytes;
+    const full = bytes / SHARE[small] * slow;                    // Estimated full-frame transfer time, in milliseconds
+    const fits = (size) => full * SHARE[size] < (size < small ? 50 : 70);
+    small = fits(0) ? 0 : fits(1) ? 1 : 2;
+  }
+
+  // Keep one long-poll request in flight to avoid queuing stale frames.
+  async function pollFrames() {
+    for (;;) {
+      try {
+        const r = await fetch(`frame.jpg?after=${seq}&small=${small}`, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+        if (r.status === 204) {
+          if (live && Date.now() - arrivals.at(-1) > 3000) {
+            // A server restart resets the frame sequence.
+            const state = await (await fetch('state.json', { cache: 'no-store', signal: AbortSignal.timeout(6000) })).json();
+            if (state.seq < seq) seq = 0;
+          }
+          continue;
+        }
+        if (!r.ok) throw new Error(r.status);
+        const t = parseFloat(r.headers.get('X-Calypso-T'));
+        seq = parseInt(r.headers.get('X-Calypso-Seq'), 10);
+        status = r.headers.get('X-Calypso-Status') || '';
+        proc = parseFloat(r.headers.get('X-Calypso-Proc') || '0');
+        angle = r.headers.get('X-Calypso-Angle') || '';
+        const started = performance.now(), blob = await r.blob();
+        chooseSize(blob.size, performance.now() - started);
+        const bmp = await createImageBitmap(blob);
+        const now = Date.now();
+        lat.push(now + offset - t);
+        if (lat.length > 30) lat.shift();
+        arrivals.push(now);
+        if (arrivals.length > 30) arrivals.shift();
+        if (live) live.close?.();
+        live = bmp;
+        if (!rewound) {
+          source = live;
+          shown = styled(live);
+          ++version;
+          draw();
+        }
+        msg.hidden = true;
+        updateHud();
+      } catch (e) {
+        small = 2;                    // Fall back to the smallest frame size after a frame request fails
+        if (!shown) msg.textContent = 'Waiting for the camera. Reconnecting…';
+        await new Promise((res) => setTimeout(res, 1000));
+      }
     }
-    old.forEach(b => b.remove());
-    if (selectedId === null) gallery.scrollLeft = gallery.scrollWidth;
   }
-  for (const b of gallery.children) {
-    const active = b.dataset.id === String(selectedId);
-    if (active && b.getAttribute('aria-pressed') !== 'true') b.scrollIntoView({block:'nearest', inline:'nearest'});
-    b.setAttribute('aria-pressed', String(active));
+
+  function median(a) {
+    const s = [...a].sort((x, y) => x - y);
+    return s.length ? s[s.length >> 1] : 0;
   }
-}
-$('browse').onclick = () => {
-  if (historyPanel.hidden && !reader.hidden) setReader(false);
-  if (historyPanel.hidden && !hud.hidden && matchMedia('(max-height:490px)').matches) $('info').click();
-  historyPanel.hidden = !historyPanel.hidden;
-  $('browse').setAttribute('aria-expanded', String(!historyPanel.hidden));
-  renderGallery(); updateHud();
-};
-matchMedia('(max-height:490px)').addEventListener('change', e => {
-  if (e.matches && !historyPanel.hidden && !hud.hidden) $('info').click();
-});
-function stepHistory(delta) {
-  if (!entries.length) return;
-  showEntry(Math.max(0, +tl.value + delta));
-}
-// Refresh the history list every three seconds.
-async function pollHistory() {
-  for (;;) {
+  // Status and diagnostic panel
+  function updateHud() {
+    $('backLive').hidden = !rewound || !historyPanel.hidden;
+    const elapsed = arrivals.at(-1) - arrivals[0];
+    const fps = elapsed > 0 ? 1000 * (arrivals.length - 1) / elapsed : 0;
+    const held = ['occluded', 'outlier', 'holding', 'lost', 'black'].includes(status);
+    const stale = !live || Date.now() - arrivals.at(-1) > 3000;
+    const [mode, text] = rewound ? ['saved', 'Saved board']
+      : stale ? ['offline', live ? 'Reconnecting' : 'Connecting']
+        : held ? ['held', 'Last clear board'] : ['live', status === 'manual' ? 'Live · Manual' : 'Live'];
+    if ($('state').textContent !== text) {
+      $('state').dataset.mode = mode;
+      $('state').textContent = text;
+    }
+    if (!hud.hidden) {
+      $('setup').hidden = stale || held || !quality;
+      $('stream').textContent = stale ? 'Waiting for the next camera frame'
+        : [held ? 'Waiting for a clear view' : 'Live camera', Math.round(median(lat)) + ' ms latency', fps.toFixed(1) + ' fps',
+        proc > 0 && Math.round(proc) + ' ms processing', !quality && angle && angle + '° view'].filter(Boolean).join('   ·   ')
+        + (device ? '\n' + device : '');
+    }
+  }
+  let quality = null, device = '', inspecting = false;
+  // Fetch quality and viewing angle only while the information panel is open.
+  async function refreshSetup() {
+    if (hud.hidden || inspecting) return;
+    inspecting = true;
     try {
-      const r = await fetch('history.json', { cache: 'no-store' });
-      if (r.ok) {
-        entries = await r.json();
-        $('browse').hidden = !entries.length;
-        if (!entries.length && !historyPanel.hidden) $('browse').click();
-        tl.max = entries.length;
-        const index = entries.findIndex(e => e.id === selectedId);
-        if (selectedId !== null && index === -1) goLive();
-        tl.value = index === -1 ? entries.length : index;
-        label();
-      } else if (r.status === 404) return;     // server keeps no history
-    } catch (e) { /* try again later */ }
-    await new Promise((res) => setTimeout(res, 3000));
+      const state = await (await fetch('state.json', { cache: 'no-store' })).json();
+      quality = state.quality;
+      device = state.device || '';
+      if (quality) {
+        $('pixels').textContent = quality.width + ' × ' + quality.height + ' px';
+        $('focus').textContent = quality.focus;
+        $('limit').hidden = !quality.limited || quality.hint.startsWith('Fine pen');
+        $('lightbar').firstElementChild.style.width = (quality.light / 2.55) + '%';
+        $('light').textContent = quality.light + ' / 255';
+        $('glare').textContent = (quality.glare * 100).toFixed(1) + '%';
+        $('angle').textContent = quality.angle == null ? 'Unknown' : '≈ ' + quality.angle + '°';
+        $('guide').textContent = quality.hint;
+        $('pixels').title = quality.limited ? 'Fine pen detail is limited at this resolution' : 'Camera pixels across the board';
+      }
+    } catch { quality = null; }
+    finally {
+      inspecting = false;
+      updateHud();
+    }
   }
-}
-function label() {
-  renderGallery();
-  const i = +tl.value;
-  const e = entries[i];
-  $('tl-live').disabled = !e;
-  tlLabel.textContent = e ? e.clock : entries.length + (entries.length === 1 ? ' saved board' : ' saved boards');
-  tl.title = e ? (i + 1) + ' / ' + entries.length + ' · ' + e.kind : 'Live board';
-  tl.setAttribute('aria-valuetext', e ? e.clock + ' · ' + e.kind : 'Live board');
-}
-async function showEntry(i) {
-  if (i < 0 || i >= entries.length) { goLive(); return; }
-  const token = ++request;
-  selectedId = entries[i].id;
-  tl.value = i; label();
-  try {
-    const r = await fetch('history/' + selectedId + '.jpg');
-    if (!r.ok) throw new Error();
-    const bmp = await createImageBitmap(await r.blob());
-    if (token !== request) { bmp.close(); return; }
-    if (rewound) source.close();
-    source = bmp; shown = styled(bmp); rewound = true; msg.hidden = true;
-    if (!reader.hidden) locateLine(...centre);
-    ++version; draw(); updateHud();
-  } catch {
-    if (token === request) goLive();
+  setInterval(refreshSetup, 1000);
+  setInterval(updateHud, 250);
+  $('closeSetup').onclick = () => {
+    $('info').click();
+    $('info').focus();
+  };
+  $('info').onclick = () => {
+    if (hud.hidden && !reader.hidden && matchMedia('(max-width:800px)').matches) setReader(false);
+    if (hud.hidden && !historyPanel.hidden && matchMedia('(max-height:490px)').matches) $('browse').click();
+    hud.hidden = !hud.hidden;
+    quality = null;
+    refreshSetup();
+    $('info').setAttribute('aria-expanded', String(!hud.hidden));
+    updateHud();
+  };
+  const full = $('fullscreen');
+  full.hidden = !document.fullscreenEnabled;
+  full.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch { full.hidden = true; }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    full.title = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+    full.setAttribute('aria-label', full.title);
+    full.setAttribute('aria-pressed', String(!!document.fullscreenElement));
+  });
+  // Only the host computer can select a camera. Other clients receive HTTP 403.
+  async function showCameras(answer) {
+    const menu = $('cameras');
+    try {
+      const r = await answer, { now, cameras } = r.ok ? await r.json() : { cameras: [] };
+      menu.replaceChildren(...cameras.map(([i, name]) =>
+        new Option(/realsense/i.test(name) ? 'RealSense ' + (name.endsWith('RGB') ? 'RGB' : 'depth') : name, i, false, i === now)));
+      menu.hidden = cameras.length < 2;
+    } catch { menu.hidden = true; }
+    menu.disabled = false;
   }
-}
-function goLive() {
-  ++request; selectedId = null;
-  if (rewound) source.close();
-  rewound = false; source = live; shown = styled(live); msg.hidden = !!shown; ++version;
-  if (!reader.hidden && shown) locateLine(...centre);
-  tl.value = entries.length; label(); draw(); updateHud();
-}
-tl.addEventListener('input', () => showEntry(+tl.value));
-$('backLive').onclick = $('tl-live').onclick = goLive;
-$('tl-pdf').onclick = () => { location.href = 'lecture.pdf'; };
+  $('cameras').onchange = async () => {
+    const menu = $('cameras'), wanted = menu.value;
+    menu.disabled = true;
+    notify('Changing the camera');
+    await showCameras(fetch('camera?id=' + wanted, { method: 'POST' }));
+    notify(menu.value === wanted ? 'Camera changed' : 'That camera gives no picture');
+  };
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    const look = () => { if (!$('cameras').disabled) showCameras(fetch('cameras.json')); };
+    look();
+    addEventListener('focus', look);        // Refresh camera choices on focus to detect newly connected devices
+  }
+  let noticeTimer;
+  function notify(message) {
+    clearTimeout(noticeTimer);
+    $('notice').textContent = message;
+    noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 2300);
+  }
+  function boardPNG() {
+    // Freeze the displayed image before the next frame closes its bitmap.
+    const image = document.createElement('canvas');
+    image.width = shown.width;
+    image.height = shown.height;
+    image.getContext('2d').drawImage(shown, 0, 0);
+    return new Promise((resolve, reject) => {
+      image.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG encoding failed')));
+    });
+  }
+  $('copy').hidden = !(window.isSecureContext && navigator.clipboard?.write && window.ClipboardItem);
+  $('copy').onclick = async () => {
+    if (!shown) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': boardPNG() })]);
+      notify('Board image copied');
+    } catch { notify('Copy unavailable. Use Save image instead.'); }
+  };
+  $('save').onclick = async () => {
+    if (!shown) return;
+    try {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(await boardPNG());
+      link.download = 'Calypso-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch { notify('Could not save the board image'); }
+  };
 
-// WebXR
-const VS = `attribute vec2 pos; varying vec2 uv; uniform mat4 P, V, M;
+  // Zoom and pan
+  let zoom = 1, panX = 0, panY = 0;  // Map board pixels to the screen using fit × zoom, followed by translation
+  function fitScale() {
+    if (!shown) return 1;
+    const pad = Math.min(36 * devicePixelRatio, .048 * Math.min(canvas.width, canvas.height));
+    return Math.min((canvas.width - pad) / shown.width, (canvas.height - pad) / shown.height);
+  }
+  function draw() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    lens.disabled = $('copy').disabled = $('save').disabled = !shown;
+    if (!shown) detailCtx.clearRect(0, 0, detail.width, detail.height);
+    const level = reader.hidden ? zoom : magnification;
+    $('in').disabled = !shown || level >= (reader.hidden ? 12 : 4);
+    $('out').disabled = !shown || level <= (reader.hidden ? 1 : .5);
+    $('percent').value = Math.round(level * 100) + '%';
+    canvas.classList.toggle('zoomed', zoom > 1);
+    if (!shown) return;
+    const s = fitScale() * zoom;
+    const maxX = Math.max(0, (shown.width * s - w) / 2);
+    const maxY = Math.max(0, (shown.height * s - h) / 2);
+    panX = Math.max(-maxX, Math.min(maxX, panX));
+    panY = Math.max(-maxY, Math.min(maxY, panY));
+    const x = (w - shown.width * s) / 2 + panX, y = (h - shown.height * s) / 2 + panY;
+    ctx.imageSmoothingQuality = 'high';
+    // Draw the frame outside the scan so copied and saved images contain only the board.
+    ctx.fillStyle = '#d9dade';
+    ctx.fillRect(x - dpr, y - dpr, shown.width * s + 2 * dpr, shown.height * s + 2 * dpr);
+    ctx.drawImage(shown, x, y, shown.width * s, shown.height * s);
+    if (!reader.hidden) drawReading(x, y, s, dpr);
+  }
+  function zoomAt(factor, cx, cy) {   // Keep the board point under (cx, cy) fixed during zoom
+    if (!reader.hidden) {
+      magnification = Math.max(.5, Math.min(4, magnification * factor));
+      draw();
+      return;
+    }
+    const nz = Math.min(12, Math.max(1, zoom * factor));
+    const f = nz / zoom;
+    const w = canvas.width, h = canvas.height;
+    panX = (cx - w / 2) - f * (cx - w / 2 - panX);
+    panY = (cy - h / 2) - f * (cy - h / 2 - panY);
+    zoom = nz;
+    if (zoom === 1) {
+      panX = 0;
+      panY = 0;
+    }
+    draw();
+  }
+  function resetView() {
+    zoom = 1;
+    panX = 0;
+    panY = 0;
+    draw();
+  }
+  // Keep the reading position in board coordinates across resize and history changes.
+  const lens = $('lens'), reader = $('reader'), detail = $('detail');
+  const detailCtx = detail.getContext('2d');
+  let extent = [.4, .1];
+  let centre = [.5, .5], strip = null, lines = [], active = -1, magnification = 1;
+  // Find writing lines on demand. Keep the selected crop stable until the viewer
+  // changes it, including while the board is covered.
+  function findLines() {
+    if (!shown) return [];
+    const sample = document.createElement('canvas');
+    const scale = Math.min(1, 640 / Math.max(shown.width, shown.height));
+    const w = sample.width = Math.max(1, Math.round(shown.width * scale));
+    const h = sample.height = Math.max(1, Math.round(shown.height * scale));
+    const scan = sample.getContext('2d', { willReadFrequently: true });
+    scan.drawImage(shown, 0, 0, w, h);
+    const data = scan.getImageData(0, 0, w, h).data;
+    const rim = Math.ceil(.028 * Math.min(w, h));
+    let black = 0;
+    for (let i = 0; i < data.length; i += 64) if (data[i + 1] < 105) ++black;
+    const dark = black > data.length / 128;
+    // Bridge short gaps between letters and accents. Keep distinct text groups
+    // that share a row.
+    const marks = new Uint8Array(w * h), ink = new Uint8Array(w * h);
+    const reach = Math.max(3, Math.round(.017 * w));
+    for (let y = rim; y < h - rim; ++y) {
+      for (let x = rim; x < w - rim; ++x) {
+        const p = y * w + x, i = p * 4;
+        if (dark ? Math.max(data[i], data[i + 1], data[i + 2]) > 140
+          : Math.min(data[i], data[i + 1], data[i + 2]) < 158) {
+          ink[p] = 1;
+          marks.fill(1, Math.max(y * w + 1, p - reach), Math.min((y + 1) * w - 1, p + reach + 1));
+        }
+      }
+    }
+    const regions = [], pending = [];
+    for (let start = 0; start < marks.length; ++start) {
+      if (!marks[start]) continue;
+      let l = w, r = 0, t = h, b = 0, count = 0;
+      pending.push(start);
+      marks[start] = 0;
+      while (pending.length) {
+        const p = pending.pop(), x = p % w, y = Math.floor(p / w);
+        if (ink[p]) {
+          l = Math.min(l, x);
+          r = Math.max(r, x);
+          t = Math.min(t, y);
+          b = Math.max(b, y);
+          ++count;
+        }
+        for (let dy = -3; dy <= 3; ++dy) for (let dx = -1; dx <= 1; ++dx) {
+          const k = p + dy * w + dx;
+          if (marks[k]) {
+            marks[k] = 0;
+            pending.push(k);
+          }
+        }
+      }
+      const width = r - l + 1, height = b - t + 1;
+      if (width < Math.max(8, .017 * w) || height < 2 || count < 18 || height > .2 * h) continue;
+      const score = Math.min(1, count / 110) * Math.min(width, .4 * w) / Math.max(height, 5);
+      regions.push({
+        x: (l + r + 1) / (2 * w),
+        y: (t + b + 1) / (2 * h),
+        width: width / w,
+        height: height / h,
+        score
+      });
+    }
+    return regions.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+  function nearest(x, y) {
+    let index = -1, distance = Infinity;
+    lines.forEach((line, i) => {
+      const d = Math.hypot(Math.max(0, Math.abs(x - line.x) - line.width / 2), y - line.y);
+      if (d < distance) {
+        distance = d;
+        index = i;
+      }
+    });
+    return index;
+  }
+  function selectLine(i) {
+    active = i;
+    const line = lines[i];
+    extent = [Math.min(.45, Math.max(.12, line.width * 1.22)), Math.max(.095, line.height * 1.85)];
+    magnification = 1;
+    readAt(line.x, line.y);
+  }
+  // When no position is supplied, select the clearest line.
+  function locateLine(x, y) {
+    lines = findLines();
+    if (x == null) {
+      if (lines.length) return selectLine(lines.reduce((best, line, i) => line.score > lines[best].score ? i : best, 0));
+      active = -1;
+      magnification = 1;
+      extent = [.4, .1];
+      return readAt(.5, .5);
+    }
+    const i = nearest(x, y), line = lines[i];
+    if (line && Math.abs(line.y - y) < .06 && Math.abs(line.x - x) < line.width / 2 + .045) {
+      selectLine(i);
+      if (line.width > .4) readAt(x, line.y);
+    } else readAt(x, y, true);
+  }
+  function stepLine(step) {
+    lines = findLines();
+    if (!lines.length) {
+      active = -1;
+      readAt(...centre);
+      return;
+    }
+    const i = nearest(...centre);
+    selectLine((i + step + lines.length) % lines.length);
+  }
+  function readAt(x, y, manual = false) {
+    centre = [Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y))];
+    if (manual) active = -1;
+    $('position').textContent = active < 0 ? 'Free view' : 'Line ' + (active + 1) + ' of ' + lines.length;
+    $('prevLine').disabled = $('nextLine').disabled = lines.length < 2;
+    draw();
+  }
+  $('prevLine').onclick = () => stepLine(-1);
+  $('nextLine').onclick = () => stepLine(1);
+  $('findFine').onclick = () => locateLine();
+  $('closeRead').onclick = () => {
+    setReader(false);
+    lens.focus();
+  };
+  function drawReading(x, y, scale, dpr) {
+    const w = Math.round(detail.clientWidth * dpr), h = Math.round(detail.clientHeight * dpr);
+    if (!w || !h) return;
+    if (w !== detail.width || h !== detail.height) {
+      detail.width = w;
+      detail.height = h;
+    }
+    // Fit the line in both dimensions. Recompute after rotation or resize.
+    const fit = Math.min(w / (shown.width * extent[0]), h / (shown.height * extent[1]));
+    const factor = Math.max(w / shown.width, h / shown.height, fit * magnification);
+    const sw = w / factor, sh = h / factor;
+    const sx = Math.max(0, Math.min(shown.width - sw, centre[0] * shown.width - sw / 2));
+    const sy = Math.max(0, Math.min(shown.height - sh, centre[1] * shown.height - sh / 2));
+    strip = [sw / shown.width, sh / shown.height];
+    detailCtx.imageSmoothingQuality = 'high';
+    detailCtx.drawImage(shown, sx, sy, sw, sh, 0, 0, w, h);
+    ctx.save();
+    ctx.lineWidth = dpr * 4;
+    ctx.strokeStyle = '#ffffffb0';
+    ctx.strokeRect(x + sx * scale, y + sy * scale, sw * scale, sh * scale);
+    ctx.lineWidth = dpr * 2;
+    ctx.strokeStyle = '#2056d4';
+    ctx.strokeRect(x + sx * scale, y + sy * scale, sw * scale, sh * scale);
+    ctx.restore();
+  }
+  function setReader(open) {
+    if (open && !shown) return;
+    if (open && !historyPanel.hidden) $('browse').click();
+    if (open && matchMedia('(max-width:800px)').matches && !hud.hidden) $('info').click();
+    reader.hidden = !open;
+    lens.setAttribute('aria-pressed', String(open));
+    canvas.classList.toggle('reading', open);
+    $('zoom').setAttribute('aria-label', open ? 'Reading strip zoom' : 'Board zoom');
+    $('percent').setAttribute('aria-label', open ? 'Zoom relative to the selected line' : 'Zoom level');
+    if (open) {
+      resetView();
+      locateLine();
+    } else draw();
+  }
+  lens.onclick = () => setReader(reader.hidden);
+  function point(e, snap = false) {
+    if (!shown || reader.hidden) return;
+    const s = fitScale();
+    const dpr = devicePixelRatio || 1;
+    (snap ? locateLine : (x, y) => readAt(x, y, true))(.5 + (e.offsetX * dpr - canvas.width / 2) / (shown.width * s),
+      .5 + (e.offsetY * dpr - canvas.height / 2) / (shown.height * s));
+  }
+  let drag = null, dragOrigin = null;
+  detail.onpointerdown = e => {
+    if (!strip) return;
+    detail.setPointerCapture(e.pointerId);
+    drag = [e.clientX, e.clientY, ...centre];
+  };
+  detail.onpointermove = e => {
+    if (!drag) return;
+    readAt(drag[2] - strip[0] * (e.clientX - drag[0]) / detail.clientWidth,
+      drag[3] - strip[1] * (e.clientY - drag[1]) / detail.clientHeight, true);
+  };
+  detail.onlostpointercapture = () => { drag = null; };
+  new ResizeObserver(draw).observe(detail);
+
+  const pointers = new Map();
+  let pinch0 = 0, lastTap = 0;
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const dpr = window.devicePixelRatio || 1;
+    zoomAt(Math.exp(-e.deltaY * 0.0015), e.offsetX * dpr, e.offsetY * dpr);
+  }, { passive: false });
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    if (!reader.hidden) {
+      dragOrigin = [e.clientX, e.clientY];
+      point(e, true);
+      return;
+    }
+    pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    }
+    const now = performance.now();
+    if (e.pointerType === 'touch' && pointers.size === 1 && lastTap && now - lastTap < 300) resetView();
+    lastTap = pointers.size === 1 ? now : 0;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!reader.hidden && canvas.hasPointerCapture(e.pointerId)) {
+      if (dragOrigin && Math.hypot(e.clientX - dragOrigin[0], e.clientY - dragOrigin[1]) > 5) point(e);
+      return;
+    }
+    if (!pointers.has(e.pointerId)) return;
+    const dpr = window.devicePixelRatio || 1;
+    const prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, [e.offsetX, e.offsetY]);
+    if (pointers.size === 1) {
+      panX += (e.offsetX - prev[0]) * dpr;
+      panY += (e.offsetY - prev[1]) * dpr;
+      draw();
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch0 > 0) zoomAt(d / pinch0, (a[0] + b[0]) / 2 * dpr, (a[1] + b[1]) / 2 * dpr);
+      pinch0 = d;
+    }
+  });
+  const up = (e) => {
+    pointers.delete(e.pointerId);
+    pinch0 = 0;
+  };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', up);
+  canvas.addEventListener('dblclick', resetView);
+  new ResizeObserver(draw).observe(canvas);
+  $('in').onclick = () => zoomAt(1.25, canvas.width / 2, canvas.height / 2);
+  $('out').onclick = () => zoomAt(.8, canvas.width / 2, canvas.height / 2);
+  addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'd' && !e.repeat && !room) lens.click();
+    if (e.key === 'Escape') {
+      if (room) setRoom(false);
+      else if (!reader.hidden) setReader(false);
+      else if (!historyPanel.hidden) $('browse').click();
+      else if (!hud.hidden) $('info').click();
+      else resetView();
+    }
+    if (!reader.hidden && (e.key === ',' || e.key === '.')) stepLine(e.key === ',' ? -1 : 1);
+    if (!reader.hidden && e.key.startsWith('Arrow') && e.target !== tl) {
+      e.preventDefault();
+      const step = e.shiftKey ? .05 : .01;
+      readAt(centre[0] + step * ((e.key === 'ArrowRight') - (e.key === 'ArrowLeft')),
+        centre[1] + step * ((e.key === 'ArrowDown') - (e.key === 'ArrowUp')), true);
+    }
+    if (e.key === '0') $('reset').click();
+    if (e.key === '+' || e.key === '=') zoomAt(1.25, canvas.width / 2, canvas.height / 2);
+    if (e.key === '-') zoomAt(0.8, canvas.width / 2, canvas.height / 2);
+    if (e.key === '[' || e.key === ']') stepHistory(e.key === '[' ? -1 : 1);
+    if (e.key === 'h') $('info').click();
+    if (e.key === 'v' && !e.repeat) $('room').click();
+    if (e.key === 'k') {
+      const all = Object.keys(LOOKS);
+      setLook(all[(all.indexOf(look) + 1) % all.length]);
+    }
+    if (e.key === 'r' && !e.repeat && !e.metaKey && !e.ctrlKey && room) $('film').click();
+    if (e.key === 'n' && room) setScene((scene + 1) % SCENES.length);
+  });
+  $('reset').onclick = () => {
+    setReader(false);
+    resetView();
+  };
+
+  // Board history
+  let rewound = false, entries = [], request = 0, selectedId = null;
+  const tl = $('tl'), tlLabel = $('tl-label');
+  const gallery = $('gallery'), historyPanel = $('history');
+  let galleryKey = '';
+  function renderGallery() {
+    if (historyPanel.hidden) return;
+    const key = entries.map(e => e.id + '-' + e.t).join(',');
+    if (galleryKey !== key) {
+      galleryKey = key;
+      const names = {
+        'pre-erase': 'Before erase',
+        writing: 'New notes',
+        periodic: 'Auto',
+        manual: 'Saved'
+      };
+      const old = new Map([...gallery.children].map(b => [b.dataset.key, b]));
+      for (const entry of entries) {
+        const id = String(entry.id);
+        const key = id + '-' + entry.t;
+        if (old.delete(key)) continue;
+        const button = document.createElement('button');
+        button.dataset.id = id;
+        button.dataset.key = key;
+        const image = new Image();
+        image.loading = 'lazy';
+        image.alt = '';
+        image.src = 'history/' + id + '.jpg?preview=1&t=' + entry.t;
+        const line = document.createElement('span'), time = document.createElement('time');
+        time.textContent = entry.clock;
+        line.append(time, names[entry.kind] || 'Board');
+        button.append(image, line);
+        button.onclick = () => showEntry(entries.findIndex(e => e.id === entry.id));
+        gallery.appendChild(button);
+      }
+      old.forEach(b => b.remove());
+      if (selectedId === null) gallery.scrollLeft = gallery.scrollWidth;
+    }
+    for (const b of gallery.children) {
+      const active = b.dataset.id === String(selectedId);
+      if (active && b.getAttribute('aria-pressed') !== 'true') b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      b.setAttribute('aria-pressed', String(active));
+    }
+  }
+  $('browse').onclick = () => {
+    if (historyPanel.hidden && !reader.hidden) setReader(false);
+    if (historyPanel.hidden && !hud.hidden && matchMedia('(max-height:490px)').matches) $('info').click();
+    historyPanel.hidden = !historyPanel.hidden;
+    $('browse').setAttribute('aria-expanded', String(!historyPanel.hidden));
+    renderGallery();
+    updateHud();
+  };
+  matchMedia('(max-height:490px)').addEventListener('change', e => {
+    if (e.matches && !historyPanel.hidden && !hud.hidden) $('info').click();
+  });
+  function stepHistory(delta) {
+    if (!entries.length) return;
+    showEntry(Math.max(0, +tl.value + delta));
+  }
+  // Refresh the history list every three seconds.
+  async function pollHistory() {
+    for (; ;) {
+      try {
+        const r = await fetch('history.json', { cache: 'no-store' });
+        if (r.ok) {
+          entries = await r.json();
+          $('browse').hidden = !entries.length;
+          if (!entries.length && !historyPanel.hidden) $('browse').click();
+          tl.max = entries.length;
+          const index = entries.findIndex(e => e.id === selectedId);
+          if (selectedId !== null && index === -1) goLive();
+          tl.value = index === -1 ? entries.length : index;
+          label();
+        } else if (r.status === 404) return;     // server keeps no history
+      } catch (e) { /* try again later */ }
+      await new Promise((res) => setTimeout(res, 3000));
+    }
+  }
+  function label() {
+    renderGallery();
+    const i = +tl.value;
+    const e = entries[i];
+    $('tl-live').disabled = !e;
+    tlLabel.textContent = e ? e.clock : entries.length + (entries.length === 1 ? ' saved board' : ' saved boards');
+    tl.title = e ? (i + 1) + ' / ' + entries.length + ' · ' + e.kind : 'Live board';
+    tl.setAttribute('aria-valuetext', e ? e.clock + ' · ' + e.kind : 'Live board');
+  }
+  async function showEntry(i) {
+    if (i < 0 || i >= entries.length) {
+      goLive();
+      return;
+    }
+    const token = ++request;
+    selectedId = entries[i].id;
+    tl.value = i;
+    label();
+    try {
+      const r = await fetch('history/' + selectedId + '.jpg');
+      if (!r.ok) throw new Error();
+      const bmp = await createImageBitmap(await r.blob());
+      if (token !== request) {
+        bmp.close();
+        return;
+      }
+      if (rewound) source.close();
+      source = bmp;
+      shown = styled(bmp);
+      rewound = true;
+      msg.hidden = true;
+      if (!reader.hidden) locateLine(...centre);
+      ++version;
+      draw();
+      updateHud();
+    } catch {
+      if (token === request) goLive();
+    }
+  }
+  function goLive() {
+    ++request;
+    selectedId = null;
+    if (rewound) source.close();
+    rewound = false;
+    source = live;
+    shown = styled(live);
+    msg.hidden = !!shown;
+    ++version;
+    if (!reader.hidden && shown) locateLine(...centre);
+    tl.value = entries.length;
+    label();
+    draw();
+    updateHud();
+  }
+  tl.addEventListener('input', () => showEntry(+tl.value));
+  $('backLive').onclick = $('tl-live').onclick = goLive;
+  $('tl-pdf').onclick = () => { location.href = 'lecture.pdf'; };
+
+  // WebXR
+  const VS = `attribute vec2 pos; varying vec2 uv; uniform mat4 P, V, M;
   void main() { uv = vec2(pos.x * 0.5 + 0.5, 0.5 - pos.y * 0.5); gl_Position = P * V * M * vec4(pos, 0.0, 1.0); }`;
-const FS = `
+  const FS = `
   #ifdef GL_FRAGMENT_PRECISION_HIGH
     precision highp float;
   #else
@@ -923,16 +1039,16 @@ const FS = `
     gl_FragColor = (min(edge.x, edge.y) < 0.0 ? rail : ink) * a;
   }`;
 
-// Render backgrounds from the view direction without scene geometry or external assets.
-// Keep the horizon and the region behind the board fixed as effects move slowly.
-const SCENES = ['Sky', 'Ocean', 'Dusk', 'Mist', 'Studio', 'Aurora', 'Dark'];
-const SKY_VS = `attribute vec2 pos; varying vec3 ray; uniform mat4 P, V;
+  // Render backgrounds from the view direction without scene geometry or external assets.
+  // Keep the horizon and the region behind the board fixed as effects move slowly.
+  const SCENES = ['Sky', 'Ocean', 'Dusk', 'Mist', 'Studio', 'Aurora', 'Dark'];
+  const SKY_VS = `attribute vec2 pos; varying vec3 ray; uniform mat4 P, V;
   void main() {
     vec3 d = vec3((pos.x + P[2][0]) / P[0][0], (pos.y + P[2][1]) / P[1][1], -1.0);
     ray = vec3(dot(V[0].xyz, d), dot(V[1].xyz, d), dot(V[2].xyz, d));
     gl_Position = vec4(pos, 0.0, 1.0);
   }`;
-const SKY_FS = `
+  const SKY_FS = `
   #ifdef GL_FRAGMENT_PRECISION_HIGH
     precision highp float;
   #else
@@ -1034,9 +1150,9 @@ const SKY_FS = `
     // Dither by half a colour level to reduce gradient banding.
     gl_FragColor = vec4(c + (hash(gl_FragCoord.xy) - .5) / 255.0, 1.0);
   }`;
-// Model hands and pointers as capsules with two endpoints and a radius.
-// `pos` indexes the surface around and along each capsule.
-const HAND_VS = `attribute vec2 pos; varying vec3 n; uniform mat4 P, V, M; uniform vec4 a, b;
+  // Model hands and pointers as capsules with two endpoints and a radius.
+  // `pos` indexes the surface around and along each capsule.
+  const HAND_VS = `attribute vec2 pos; varying vec3 n; uniform mat4 P, V, M; uniform vec4 a, b;
   void main() {
     vec3 d = b.xyz - a.xyz; float len = length(d);
     vec3 w = len > 0.00001 ? d / len : vec3(0.0, 0.0, 1.0);
@@ -1047,548 +1163,661 @@ const HAND_VS = `attribute vec2 pos; varying vec3 n; uniform mat4 P, V, M; unifo
     n = (M * vec4(s, 0.0)).xyz;
     gl_Position = P * V * M * vec4(end.xyz + s * end.w, 1.0);
   }`;
-const HAND_FS = `precision mediump float; varying vec3 n; uniform vec4 colour; uniform float flat_;
+  const HAND_FS = `precision mediump float; varying vec3 n; uniform vec4 colour; uniform float flat_;
   void main() {
     float light = mix(0.68 + 0.32 * dot(normalize(n), vec3(0.3, 0.8, 0.52)), 1.0, flat_);
     gl_FragColor = vec4(colour.rgb * light, 1.0) * colour.a;
   }`;
-// Define the right hand in WebXR grip space (metres). X points out of the back
-// of the hand, Y towards the arm and -Z towards the thumb. The trigger bends
-// the index finger, and the grip bends the remaining fingers.
-function handParts(trigger, squeeze) {
-  const parts = [], bone = (a, b, ra, rb) => parts.push([[...a, ra], [...b, rb]]);
-  const chain = (at, angles, lengths, r) => angles.forEach((deg, i) => {
-    const t = deg * Math.PI / 180;
-    const to = [at[0] - Math.sin(t) * lengths[i], at[1] - Math.cos(t) * lengths[i], at[2]];
-    bone(at, to, r * (1 - .08 * i), r * (.92 - .08 * i));
-    at = to;
-  });
-  [[-.033, -.012, .042, .026, .022, .0095], [-.011, -.016, .046, .029, .023, .0098],
-   [.011, -.012, .042, .027, .022, .0094], [.031, -.004, .034, .021, .019, .0082]].forEach(([z, y, l1, l2, l3, r], i) => {
-    const curl = i ? .7 + .3 * squeeze : .7 * trigger, knuckle = [.034, y, z];
-    bone([.030, .072, z * .55], knuckle, .0135, r * 1.12);
-    chain(knuckle, [8 + 67 * curl, 20 + 145 * curl, 30 + 195 * curl], [l1, l2, l3], r);
-  });
-  bone([.024, .062, -.018], [.006, .022, -.044], .0145, .0115);
-  bone([.006, .022, -.044], [-.006, -.012, -.050], .0110, .0098);
-  bone([-.006, -.012, -.050], [-.012, -.036, -.046], .0098, .0085);
-  bone([.030, .080, .001], [.031, .125, .003], .0245, .0265);
-  return parts;
-}
-const BAR = {width:1.25, height:.085, gap:.07};   // History, background and Live controls, in metres
-let scene = 0;
-try { scene = Math.max(0, SCENES.indexOf(localStorage.getItem('calypso-scene') || SCENES[0])); } catch { /* storage blocked */ }
-const picker = $('scene');
-SCENES.forEach((name, i) => picker.add(new Option(name, i)));
-picker.value = scene;
-function setScene(i) {
-  scene = i; picker.value = i;
-  try { localStorage.setItem('calypso-scene', SCENES[i]); } catch { /* storage blocked */ }
-}
-picker.onchange = () => setScene(+picker.value);
-function barImage() {
-  const c = document.createElement('canvas'), g = c.getContext('2d');
-  c.width = 1280; c.height = Math.round(1280 * BAR.height / BAR.width);
-  const pill = (x, y, w, h, colour) => {
-    g.fillStyle = colour; g.beginPath();
-    if (g.roundRect) g.roundRect(x, y, w, h, h / 2); else g.rect(x, y, w, h);
-    g.fill();
-  };
-  g.fillStyle = '#161820'; g.fillRect(0, 0, c.width, c.height);
-  g.font = '600 34px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const names = ['Earlier', ...SCENES, 'Live'], w = c.width / names.length;
-  names.forEach((name, i) => {
-    const colour = i === scene + 1 ? '#5262e8' : i < names.length - 1 ? '' : rewound ? '#b4501e' : '#2c7a4b';
-    if (colour) pill(i * w + 6, 8, w - 12, c.height - 16, colour);
-    g.fillStyle = colour ? '#ffffff' : '#c3c6ce';
-    g.fillText(name, (i + .5) * w, c.height / 2);
-  });
-  return c;
-}
-const stillRoom = matchMedia('(prefers-reduced-motion: reduce)');
-
-// Render the background, board and hands in WebGL. Transform world points with
-// the per-eye view and projection matrices so the board stays fixed in space.
-function makeRenderer(gl) {
-  const sh = (type, src) => {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-    return s;
-  };
-  const link = (vs, fs, names) => {
-    const prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
-    gl.bindAttribLocation(prog, 0, 'pos');
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    return { prog, ...Object.fromEntries(names.map(n => [n, gl.getUniformLocation(prog, n)])) };
-  };
-  const page = link(VS, FS, ['extent', 'half_', 'crop', 'saved', 'corner', 'P', 'V', 'M']);
-  const hand = link(HAND_VS, HAND_FS, ['P', 'V', 'M', 'a', 'b', 'colour', 'flat_']);
-  const sky = link(SKY_VS, SKY_FS, ['P', 'V', 't', 'rich', 'scene']);
-  const buf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  const round = [], rows = [-1, -.66, -.33, -.001, .001, .33, .66, 1];
-  for (let j = 0; j + 1 < rows.length; j++) for (let i = 0; i < 14; i++) {
-    const l = i / 7 - 1, r = (i + 1) / 7 - 1, d = rows[j], u = rows[j + 1];
-    round.push(l, d, r, d, l, u, l, u, r, d, r, u);
+  // Define the right hand in WebXR grip space (metres). X points out of the back
+  // of the hand, Y towards the arm and -Z towards the thumb. The trigger bends
+  // the index finger, and the grip bends the remaining fingers.
+  function handParts(trigger, squeeze) {
+    const parts = [], bone = (a, b, ra, rb) => parts.push([[...a, ra], [...b, rb]]);
+    const chain = (at, angles, lengths, r) => angles.forEach((deg, i) => {
+      const t = deg * Math.PI / 180;
+      const to = [at[0] - Math.sin(t) * lengths[i], at[1] - Math.cos(t) * lengths[i], at[2]];
+      bone(at, to, r * (1 - .08 * i), r * (.92 - .08 * i));
+      at = to;
+    });
+    [[-.033, -.012, .042, .026, .022, .0095], [-.011, -.016, .046, .029, .023, .0098],
+    [.011, -.012, .042, .027, .022, .0094], [.031, -.004, .034, .021, .019, .0082]].forEach(([z, y, l1, l2, l3, r], i) => {
+      const curl = i ? .7 + .3 * squeeze : .7 * trigger, knuckle = [.034, y, z];
+      bone([.030, .072, z * .55], knuckle, .0135, r * 1.12);
+      chain(knuckle, [8 + 67 * curl, 20 + 145 * curl, 30 + 195 * curl], [l1, l2, l3], r);
+    });
+    bone([.024, .062, -.018], [.006, .022, -.044], .0145, .0115);
+    bone([.006, .022, -.044], [-.006, -.012, -.050], .0110, .0098);
+    bone([-.006, -.012, -.050], [-.012, -.036, -.046], .0098, .0085);
+    bone([.030, .080, .001], [.031, .125, .003], .0245, .0265);
+    return parts;
   }
-  const roundBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, roundBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(round), gl.STATIC_DRAW);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  const boardTex = gl.createTexture(), barTex = gl.createTexture();
-  const webgl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
-  const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
-  let aspect = 4 / 3, seen = 0, seenBar = -1, rich = 1, last = 0, slow = 0;
-  function upload(tex, img) {
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    // Mipmaps retain thin strokes at a distance, and anisotropic filtering helps at oblique angles.
-    // WebGL 1 requires power-of-two texture dimensions for mipmaps.
-    if (webgl2) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
-    else gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT,
-      Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
-  }
-  function quad(tex, P, V, w, h, y, dist, rail, view, saved, corner = .018) {
-    gl.useProgram(page.prog);
-    gl.uniform2f(page.extent, 1 + rail/w, 1 + rail/h);
-    gl.uniform2f(page.half_, w + rail, h + rail);
-    gl.uniform3fv(page.crop, view);
-    gl.uniform1i(page.saved, saved ? 1 : 0);
-    gl.uniform1f(page.corner, corner);
-    gl.uniformMatrix4fv(page.P, false, P); gl.uniformMatrix4fv(page.V, false, V);
-    gl.uniformMatrix4fv(page.M, false, new Float32Array([w + rail, 0, 0, 0, 0, h + rail, 0, 0, 0, 0, 1, 0, 0, y, -dist, 1]));
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }
-  return {
-    // Upload new board frames and monitor render time. Disable animated mist
-    // when the device repeatedly exceeds its frame budget.
-    begin(now, target) {
-      if (shown && seen !== version) { upload(boardTex, shown); aspect = shown.width / shown.height; seen = version; }
-      const bar = scene + '|' + rewound;
-      if (seenBar !== bar) { upload(barTex, barImage()); seenBar = bar; }
-      const gap = now - last; last = now;
-      if (gap < 250) slow = .97 * slow + .03 * (gap > 1.5 * target ? 1 : 0);
-      if (slow > .5) rich = 0;
-    },
-    // Board up to 1.6 m wide, `dist` m ahead at eye height.
-    draw(P, V, dist, now) {
-      gl.useProgram(sky.prog);
-      gl.uniformMatrix4fv(sky.P, false, P); gl.uniformMatrix4fv(sky.V, false, V);
-      gl.uniform1f(sky.t, stillRoom.matches ? 0 : now / 1000 % 36000);
-      gl.uniform1f(sky.rich, rich); gl.uniform1i(sky.scene, scene);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      if (!seen) return;
-      const w = Math.min(1.6, aspect) / 2, h = w / aspect;
-      quad(boardTex, P, V, w, h, 0, dist, .007, crop, rewound);
-      if (!film) quad(barTex, P, V, BAR.width/2, BAR.height/2, -h - BAR.gap - BAR.height/2, dist, 0, [0, 0, 1], false, BAR.height/2);
-    },
-    // Draw controller rays and hit markers before the hands.
-    hands(P, V, list) {
-      if (!list.length) return;
-      gl.useProgram(hand.prog);
-      gl.bindBuffer(gl.ARRAY_BUFFER, roundBuf); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      gl.uniformMatrix4fv(hand.P, false, P); gl.uniformMatrix4fv(hand.V, false, V);
-      const capsule = (a, b, colour) => {
-        gl.uniform4fv(hand.a, a); gl.uniform4fv(hand.b, b); gl.uniform4fv(hand.colour, colour);
-        gl.drawArrays(gl.TRIANGLES, 0, round.length / 2);
-      };
-      gl.uniform1f(hand.flat_, 1); gl.uniformMatrix4fv(hand.M, false, UNIT);
-      for (const {from, to, dot, trigger} of list) {
-        // Blue inside white: visible on the board and in every room.
-        capsule([...from, .004], [...to, .007], [1, 1, 1, .9]);
-        capsule([...from, .0025], [...to, .0045], [.16, .24, .95, 1]);
-        if (dot) {
-          const r = .024 - .008 * trigger;
-          capsule([...to, r], [...to, r], [1, 1, 1, 1]);
-          capsule([...to, r * .7], [...to, r * .7], [.16, .24, .95, 1]);
-        }
-      }
-      gl.uniform1f(hand.flat_, 0); gl.enable(gl.DEPTH_TEST);
-      for (const {grip, parts} of list) if (grip) {
-        gl.uniformMatrix4fv(hand.M, false, grip);
-        parts.forEach(([a, b], i) => capsule(a, b, i + 1 < parts.length ? [.80, .83, .90, 1] : [.24, .28, .50, 1]));
-      }
-      gl.disable(gl.DEPTH_TEST);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    },
-  };
-}
-const UNIT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-// Prefer WebGL 2 and fall back to WebGL 1.
-function glContext(c, opts) { return c.getContext('webgl2', opts) || c.getContext('webgl', opts); }
-
-const DISTANCES = [1.5, 1.0, 2.5];
-let xrSession = null, dIdx = 0;
-let crop = [0, 0, 1];
-// Handle trigger hits in board-relative metres. Select a toolbar action, zoom
-// at a board hit, or adjust viewing distance when the ray misses both.
-function aim(x, y) {
-  if (!shown) return;
-  const aspect = shown.width / shown.height;
-  const width = Math.min(1.6, aspect);
-  const below = -width / aspect / 2 - BAR.gap - y;
-  if (below >= 0 && below <= BAR.height && Math.abs(x) < BAR.width / 2) {
-    const i = Math.floor((x / BAR.width + .5) * (SCENES.length + 2)) - 1;
-    if (i < 0) stepHistory(-1); else if (i < SCENES.length) setScene(i); else goLive();
-    return;
-  }
-  const u = .5 + x / width, v = .5 - y * aspect / width;
-  if (u < 0 || u > 1 || v < 0 || v > 1) {
-    dIdx = (dIdx + 1) % DISTANCES.length;
-    return;
-  }
-  const start = t => Math.min(.6, Math.max(0, t - .2));
-  crop = crop[2] === 1 ? [start(u), start(v), .4] : [0, 0, 1];
-}
-function selectBoard(event, ref) {
-  const pose = event.frame.getPose(event.inputSource.targetRaySpace, ref);
-  if (!pose) return;
-  const m = pose.transform.matrix, distance = reach(m);
-  if (distance > 0) aim(m[12] - m[8] * distance, m[13] - m[9] * distance);
-}
-// Intersect the controller's -Z ray with the board plane. Return 0 for a ray pointing away.
-function reach(m) { return m[10] > .0001 ? Math.max(0, (m[14] + DISTANCES[dIdx]) / m[10]) : 0; }
-// Build each controller's hand mesh, pointer ray and hit marker.
-function handsNow(session, frame, ref) {
-  const list = [];
-  for (const source of session.inputSources || []) {
-    const pose = source.targetRayMode !== 'gaze' && frame.getPose(source.targetRaySpace, ref);
-    if (!pose) continue;
-    const m = pose.transform.matrix, distance = reach(m), at = d => [m[12] - m[8] * d, m[13] - m[9] * d, m[14] - m[10] * d];
-    const [x, y] = at(distance), aspect = shown ? shown.width / shown.height : 4 / 3;
-    const w = Math.min(1.6, aspect) / 2, h = w / aspect;
-    const dot = distance > 0 && Math.abs(x) < w && y < h && y > -h - BAR.gap - BAR.height;
-    const press = i => source.gamepad?.buttons[i]?.value || 0;
-    const held = source.gripSpace && frame.getPose(source.gripSpace, ref);
-    const grip = held && Float32Array.from(held.transform.matrix);
-    if (grip && source.handedness === 'left') for (let i = 0; i < 3; i++) grip[i] *= -1;   // Mirror the right-hand geometry for the left controller
-    list.push({from: at(0), to: at(dot ? distance : 3), dot, trigger: press(0), grip,
-      parts: grip && handParts(press(0), press(1))});
-  }
-  return list;
-}
-const xrBtn = $('xr');
-if (navigator.xr) {
-  // Retry because the headset may become available after page load.
-  let had;
-  const findHeadset = async () => {
-    const ok = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
-    if (ok === had || xrSession) return;
-    had = ok;
-    xrBtn.hidden = xrBtn.disabled = !ok;
-    xrBtn.title = ok ? 'Trigger to zoom or press the bar under the board, aim outside to change distance, squeeze to return to live' : 'No VR headset found';
-  };
-  findHeadset();
-  setInterval(findHeadset, 3000);
-} else {
-  xrBtn.title = window.isSecureContext ? 'This browser has no WebXR'
-    : 'VR needs a secure page: open with https:// or localhost (see README)';
-}
-xrBtn.onclick = async () => {
-  if (xrSession) { xrSession.end(); return; }
-  let session;
+  const BAR = {
+    width: 1.25,
+    height: .085,
+    gap: .07
+  };   // History, background and Live controls, in metres
+  let scene = 0;
   try {
-    session = await navigator.xr.requestSession('immersive-vr');
-  } catch {
-    xrBtn.title = 'Could not open VR. Check headset permissions and try again.';
-    return;
+    scene = Math.max(0, SCENES.indexOf(localStorage.getItem('calypso-scene') || SCENES[0]));
+  } catch { /* storage blocked */ }
+  const picker = $('scene');
+  SCENES.forEach((name, i) => picker.add(new Option(name, i)));
+  picker.value = scene;
+  function setScene(i) {
+    scene = i;
+    picker.value = i;
+    try { localStorage.setItem('calypso-scene', SCENES[i]); } catch { /* storage blocked */ }
   }
-  setRoom(false);
-  xrSession = session; xrBtn.textContent = 'Exit VR';
-  session.addEventListener('end', () => { crop = [0, 0, 1]; xrSession = null; xrBtn.textContent = 'VR'; });
-  let gl, r, ref;
-  try {
-    gl = glContext(document.createElement('canvas'), {xrCompatible:true});
-    r = makeRenderer(gl);
-    session.updateRenderState({baseLayer:new XRWebGLLayer(session, gl)});
-    ref = await session.requestReferenceSpace('local');
-  } catch {
-    xrBtn.title = 'Cannot render VR on this device';
-    await session.end();
-    return;
-  }
-  session.addEventListener('select', e => selectBoard(e, ref));
-  // Grip input returns to live view without opening a saved board.
-  session.addEventListener('squeeze', () => { if (rewound) goLive(); });
-  // Render the scene from each eye pose to produce stereoscopic depth.
-  const onFrame = (t, frame) => {
-    session.requestAnimationFrame(onFrame);
-    r.begin(t, 1000 / (session.frameRate || 72));
-    const pose = frame.getViewerPose(ref);
-    if (!pose) return;
-    const layer = session.renderState.baseLayer;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);   // Clear the buffers to avoid preserving old tiles on the headset
-    const hands = handsNow(session, frame, ref);
-    for (const view of pose.views) {
-      const vp = layer.getViewport(view);
-      gl.viewport(vp.x, vp.y, vp.width, vp.height);
-      r.draw(view.projectionMatrix, view.transform.inverse.matrix, DISTANCES[dIdx], t);
-      r.hands(view.projectionMatrix, view.transform.inverse.matrix, hands);
-    }
-  };
-  session.requestAnimationFrame(onFrame);
-};
-
-// VR recording
-// Simulate headset motion for recordings made without a headset.
-// Follow recent board changes, lean in to read and add occasional side glances.
-function viewMatrix(yaw, pitch, roll, at) {
-  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const cr = Math.cos(roll), sr = Math.sin(roll);
-  // Head pose basis vectors: right, up and back.
-  const right = [cy, 0, sy], up = [sp * sy, cp, -sp * cy], back = [-cp * sy, sp, cp * cy];
-  const x = right.map((v, i) => cr * v + sr * up[i]), y = up.map((v, i) => cr * v - sr * right[i]);
-  const shift = a => -(a[0] * at[0] + a[1] * at[1] + a[2] * at[2]);
-  return new Float32Array([x[0], y[0], back[0], 0, x[1], y[1], back[1], 0, x[2], y[2], back[2], 0,
-    shift(x), shift(y), shift(back), 1]);
-}
-
-// Locate the latest changed region in board coordinates normalised to [0, 1].
-function makeAttention() {
-  const c = document.createElement('canvas'), W = c.width = 48, H = c.height = 36;
-  const g = c.getContext('2d', {willReadFrequently:true});
-  let old = null, seen = 0, spot = [.5, .5], next = 0;
-  return now => {
-    if (now < next || seen === version || !shown) return spot;
-    next = now + 200; seen = version;
-    g.drawImage(shown, 0, 0, W, H);
-    const d = g.getImageData(0, 0, W, H).data, grey = new Float32Array(W * H);
-    let sum = 0, sx = 0, sy = 0;
-    for (let i = 0; i < grey.length; i++) {
-      grey[i] = d[4 * i] + d[4 * i + 1] + d[4 * i + 2];
-      const change = old ? Math.max(0, Math.abs(grey[i] - old[i]) - 20) : 0;
-      sum += change; sx += change * (i % W + .5); sy += change * ((i / W | 0) + .5);
-    }
-    old = grey;
-    if (sum > 60) spot = [spot[0] + .5 * (sx / sum / W - spot[0]), spot[1] + .5 * (sy / sum / H - spot[1])];
-    return spot;
-  };
-}
-
-// Turn the simulated viewer towards recent writing.
-function makeHead(attention = makeAttention(), random = Math.random) {
-  const between = (a, b) => a + (b - a) * random();
-  let from = [0, 0, 0], to = [0, 0, 0], start = null, span = 1, until = 0, aside = true, began = 0;
-  const pose = now => {                           // Yaw, pitch and translation towards the board
-    const u = Math.min(1, Math.max(0, (now - start) / span));
-    const k = u * u * u * (10 - 15 * u + 6 * u * u);        // Ease motion at both ends of the transition
-    return from.map((v, i) => v + (to[i] - v) * k);
-  };
-  return (now, dist) => {
-    if (start === null) { start = began = now; until = now + 2500; }
-    const spot = attention(now);
-    if (now >= until) {
-      from = pose(now);
-      const aspect = shown ? shown.width / shown.height : 4 / 3, w = Math.min(1.6, aspect);
-      const look = share => [share * Math.atan((spot[0] - .5) * w / dist),
-        share * Math.atan((spot[1] - .5) * w / aspect / dist)];
-      const choice = random();
-      let stay;
-      if (!aside && choice < .22) {               // Occasionally glance aside before returning to the board
-        to = [(random() < .5 ? -1 : 1) * between(.18, .36), between(-.06, .04), 0];
-        stay = between(500, 1000); aside = true;
-      } else {                                    // Complete the turn through gaze alone
-        const near = choice > .7;
-        to = [...look(near ? 1.1 : .75), dist * (near ? between(.22, .38) : between(0, .1))];
-        stay = between(2000, 4500); aside = false;
-      }
-      start = now;
-      span = 550 + 1100 * Math.hypot(to[0] - from[0], to[1] - from[1]) + 1500 * Math.abs(to[2] - from[2]);
-      until = now + span + stay;
-    }
-    const [yaw, pitch, near] = pose(now), t = (now - began) / 1000;
-    const wave = (hz, p) => Math.min(1, t / 2) * (Math.sin(6.283 * hz * t + p) - Math.sin(p));
-    return {
-      yaw: yaw + .006 * wave(.23, .4) + .002 * wave(.71, 2),
-      pitch: pitch + .005 * wave(.27, 1.3) + .0015 * wave(.83, .2),
-      roll: .05 * yaw + .006 * wave(.13, 2.2),
-      at: [.10 * Math.sin(yaw) + .012 * wave(.11, .9), .004 * wave(.25, 0) - .03 * near, -near + .010 * wave(.09, 1.7)],
+  picker.onchange = () => setScene(+picker.value);
+  function barImage() {
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = 1280;
+    c.height = Math.round(1280 * BAR.height / BAR.width);
+    const pill = (x, y, w, h, colour) => {
+      g.fillStyle = colour;
+      g.beginPath();
+      if (g.roundRect) g.roundRect(x, y, w, h, h / 2); else g.rect(x, y, w, h);
+      g.fill();
     };
-  };
-}
+    g.fillStyle = '#161820';
+    g.fillRect(0, 0, c.width, c.height);
+    g.font = '600 34px system-ui,sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const names = ['Earlier', ...SCENES, 'Live'], w = c.width / names.length;
+    names.forEach((name, i) => {
+      const colour = i === scene + 1 ? '#5262e8' : i < names.length - 1 ? '' : rewound ? '#b4501e' : '#2c7a4b';
+      if (colour) pill(i * w + 6, 8, w - 12, c.height - 16, colour);
+      g.fillStyle = colour ? '#ffffff' : '#c3c6ce';
+      g.fillText(name, (i + .5) * w, c.height / 2);
+    });
+    return c;
+  }
+  const stillRoom = matchMedia('(prefers-reduced-motion: reduce)');
 
-let film = null;
-const FILM_TYPES = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
-function startFilm() {
-  const type = typeof MediaRecorder === 'undefined' ? null : FILM_TYPES.find(t => MediaRecorder.isTypeSupported(t));
-  if (!type) { notify('This browser cannot record video. Use Chrome.'); return; }
-  const c = document.createElement('canvas'), g = c.getContext('2d', {alpha:false});
-  c.width = 1920; c.height = 1080;
-  const chunks = [], started = Date.now();
-  // Submit frames as drawn. Independent capture timing dropped frames in testing.
-  const byHand = typeof CanvasCaptureMediaStreamTrack !== 'undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
-  const stream = c.captureStream(byHand ? 0 : 30), track = stream.getVideoTracks()[0];
-  const recorder = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:14e6});
-  const kind = $('filmKind').value;
-  let camera = null, awake = null;
-  recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  recorder.onerror = () => { stopFilm(); notify('Recording stopped early'); };
-  recorder.onstop = () => {
-    const link = document.createElement('a'), url = URL.createObjectURL(new Blob(chunks, {type}));
-    const when = new Date(started - new Date().getTimezoneOffset() * 60000).toISOString();
-    link.href = url;
-    link.download = 'calypso-vr-' + when.slice(0, 19).replace(/[T:]/g, '-') + (type.includes('mp4') ? '.mp4' : '.webm');
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  };
-  const mine = film = {
-    canvas: c, head: makeHead(), recorder,
-    add(vr) {
-      const W = c.width, H = c.height, split = kind === 'split';
-      const panel = (img, x, y, w, h, line) => {
-        g.beginPath(); g.roundRect(x, y, w, h, 16);
-        g.save(); g.clip(); g.drawImage(img, x, y, w, h); g.restore();
-        if (line) { g.lineWidth = 4; g.strokeStyle = '#fff'; g.stroke(); }
-      };
-      if (split) {
-        const w = W / 2 - 36, h = Math.round(w * 9 / 16), y = Math.round((H - h) / 2);
-        g.fillStyle = '#cdd2d5'; g.fillRect(0, 0, W, H);
-        g.fillStyle = '#161616'; g.font = '600 34px system-ui,sans-serif';
-        g.fillText('Camera, board found automatically', 28, y - 28);
-        g.fillText('VR view', W / 2 + 12, y - 28);
-        if (camera) { const ch = Math.round(w * camera.height / camera.width); panel(camera, 24, y + (h - ch) / 2, w, ch); }
-        panel(vr, W / 2 + 12, y, w, h);
-      } else {
-        g.drawImage(vr, 0, 0, W, H);
-        const w = 560, h = camera && Math.round(w * camera.height / camera.width);
-        if (camera) panel(camera, 36, H - h - 36, w, h, true);
+  // Render the background, board and hands in WebGL. Transform world points with
+  // the per-eye view and projection matrices so the board stays fixed in space.
+  function makeRenderer(gl) {
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const link = (vs, fs, names) => {
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+      gl.bindAttribLocation(prog, 0, 'pos');
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      return { prog, ...Object.fromEntries(names.map(n => [n, gl.getUniformLocation(prog, n)])) };
+    };
+    const page = link(VS, FS, ['extent', 'half_', 'crop', 'saved', 'corner', 'P', 'V', 'M']);
+    const hand = link(HAND_VS, HAND_FS, ['P', 'V', 'M', 'a', 'b', 'colour', 'flat_']);
+    const sky = link(SKY_VS, SKY_FS, ['P', 'V', 't', 'rich', 'scene']);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const round = [], rows = [-1, -.66, -.33, -.001, .001, .33, .66, 1];
+    for (let j = 0; j + 1 < rows.length; j++) for (let i = 0; i < 14; i++) {
+      const l = i / 7 - 1, r = (i + 1) / 7 - 1, d = rows[j], u = rows[j + 1];
+      round.push(l, d, r, d, l, u, l, u, r, d, r, u);
+    }
+    const roundBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, roundBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(round), gl.STATIC_DRAW);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const boardTex = gl.createTexture(), barTex = gl.createTexture();
+    const webgl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
+    let aspect = 4 / 3, seen = 0, seenBar = -1, rich = 1, last = 0, slow = 0;
+    function upload(tex, img) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      // Mipmaps retain thin strokes at a distance, and anisotropic filtering helps at oblique angles.
+      // WebGL 1 requires power-of-two texture dimensions for mipmaps.
+      if (webgl2) {
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       }
-      if (byHand) track.requestFrame();
-      const s = Math.floor((Date.now() - started) / 1000);
-      $('filmTime').textContent = 'Stop ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-    },
-    end() { camera?.close(); camera = null; awake?.release(); },
-  };
-  (async () => {                                  // Capture the camera preview locally on the host
-    for (let n = 0; film === mine && kind !== 'vr'; n++) {
-      const asked = performance.now();
-      try {
-        const reply = await fetch('camera.jpg?n=' + n, {cache:'no-store'});
-        if (reply.status === 403) { notify('The camera picture is only sent to the computer running Calypso'); return; }
-        if (reply.status === 200) {
-          const picture = await createImageBitmap(await reply.blob());
-          if (film !== mine) { picture.close(); return; }
-          camera?.close(); camera = picture;
+      else gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT,
+        Math.min(8, gl.getParameter(sharp.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    }
+    function quad(tex, P, V, w, h, y, dist, rail, view, saved, corner = .018) {
+      gl.useProgram(page.prog);
+      gl.uniform2f(page.extent, 1 + rail / w, 1 + rail / h);
+      gl.uniform2f(page.half_, w + rail, h + rail);
+      gl.uniform3fv(page.crop, view);
+      gl.uniform1i(page.saved, saved ? 1 : 0);
+      gl.uniform1f(page.corner, corner);
+      gl.uniformMatrix4fv(page.P, false, P);
+      gl.uniformMatrix4fv(page.V, false, V);
+      gl.uniformMatrix4fv(page.M, false, new Float32Array([w + rail, 0, 0, 0, 0, h + rail, 0, 0, 0, 0, 1, 0, 0, y, -dist, 1]));
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    return {
+      // Upload new board frames and monitor render time. Disable animated mist
+      // when the device repeatedly exceeds its frame budget.
+      begin(now, target) {
+        if (shown && seen !== version) {
+          upload(boardTex, shown);
+          aspect = shown.width / shown.height;
+          seen = version;
         }
-      } catch { /* the sender is restarting */ }
-      await new Promise(done => setTimeout(done, Math.max(5, 33 - (performance.now() - asked))));
-    }
-  })();
-  navigator.wakeLock?.request('screen').then(l => { film === mine ? awake = l : l.release(); }).catch(() => {});
-  crop = [0, 0, 1];
-  recorder.start(1000);
-  $('film').setAttribute('aria-pressed', 'true');
-  $('filmKind').disabled = true;
-  notify('Recording. Keep this tab in front.');
-}
-function stopFilm() {
-  if (!film) return;
-  const { recorder, end } = film;
-  film = null; end();
-  if (recorder.state !== 'inactive') recorder.stop();
-  $('film').setAttribute('aria-pressed', 'false');
-  $('filmKind').disabled = false;
-  $('filmTime').textContent = 'Record';
-}
-$('film').onclick = () => { film ? stopFilm() : startFilm(); };
-document.addEventListener('visibilitychange', () => {
-  if (film && !document.hidden) notify('The video stood still while this tab was hidden');
-});
+        const bar = scene + '|' + rewound;
+        if (seenBar !== bar) {
+          upload(barTex, barImage());
+          seenBar = bar;
+        }
+        const gap = now - last;
+        last = now;
+        if (gap < 250) slow = .97 * slow + .03 * (gap > 1.5 * target ? 1 : 0);
+        if (slow > .5) rich = 0;
+      },
+      // Board up to 1.6 m wide, `dist` m ahead at eye height.
+      draw(P, V, dist, now) {
+        gl.useProgram(sky.prog);
+        gl.uniformMatrix4fv(sky.P, false, P);
+        gl.uniformMatrix4fv(sky.V, false, V);
+        gl.uniform1f(sky.t, stillRoom.matches ? 0 : now / 1000 % 36000);
+        gl.uniform1f(sky.rich, rich);
+        gl.uniform1i(sky.scene, scene);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (!seen) return;
+        const w = Math.min(1.6, aspect) / 2, h = w / aspect;
+        quad(boardTex, P, V, w, h, 0, dist, .007, crop, rewound);
+        if (!film) quad(barTex, P, V, BAR.width / 2, BAR.height / 2, -h - BAR.gap - BAR.height / 2, dist, 0, [0, 0, 1], false, BAR.height / 2);
+      },
+      // Draw controller rays and hit markers before the hands.
+      hands(P, V, list) {
+        if (!list.length) return;
+        gl.useProgram(hand.prog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, roundBuf);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.uniformMatrix4fv(hand.P, false, P);
+        gl.uniformMatrix4fv(hand.V, false, V);
+        const capsule = (a, b, colour) => {
+          gl.uniform4fv(hand.a, a);
+          gl.uniform4fv(hand.b, b);
+          gl.uniform4fv(hand.colour, colour);
+          gl.drawArrays(gl.TRIANGLES, 0, round.length / 2);
+        };
+        gl.uniform1f(hand.flat_, 1);
+        gl.uniformMatrix4fv(hand.M, false, UNIT);
+        for (const { from, to, dot, trigger } of list) {
+          // Blue inside white: visible on the board and in every room.
+          capsule([...from, .004], [...to, .007], [1, 1, 1, .9]);
+          capsule([...from, .0025], [...to, .0045], [.16, .24, .95, 1]);
+          if (dot) {
+            const r = .024 - .008 * trigger;
+            capsule([...to, r], [...to, r], [1, 1, 1, 1]);
+            capsule([...to, r * .7], [...to, r * .7], [.16, .24, .95, 1]);
+          }
+        }
+        gl.uniform1f(hand.flat_, 0);
+        gl.enable(gl.DEPTH_TEST);
+        for (const { grip, parts } of list) if (grip) {
+          gl.uniformMatrix4fv(hand.M, false, grip);
+          parts.forEach(([a, b], i) => capsule(a, b, i + 1 < parts.length ? [.80, .83, .90, 1] : [.24, .28, .50, 1]));
+        }
+        gl.disable(gl.DEPTH_TEST);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      },
+    };
+  }
+  const UNIT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  // Prefer WebGL 2 and fall back to WebGL 1.
+  function glContext(c, opts) {
+    return c.getContext('webgl2', opts) || c.getContext('webgl', opts);
+  }
 
-// Desktop VR preview
-// Reuse the headset renderer. Drag to look around and click to trigger.
-let room = null;
-function setRoom(open) {
-  if (open === !!room) return;
-  if (open && !reader.hidden) setReader(false);
-  $('room').setAttribute('aria-pressed', String(open));
-  if (!open) stopFilm();
-  picker.hidden = $('film').hidden = $('filmKind').hidden = !open;
-  canvas.hidden = document.querySelector('footer').hidden = open;
-  if (!open) {
-    cancelAnimationFrame(room.raf);
-    room.gl.getExtension('WEBGL_lose_context')?.loseContext();
-    room.canvas.remove(); room = null; crop = [0, 0, 1];
-    draw();
-    return;
-  }
-  const c = document.createElement('canvas');
-  c.id = 'roomView';
-  c.setAttribute('aria-label', 'VR room. Drag to look around, click the board to zoom, scroll to move closer.');
-  $('stage').prepend(c);
-  room = { canvas:c, raf:0 };
-  let r;
-  try { room.gl = glContext(c, {antialias:true}); r = makeRenderer(room.gl); }
-  catch {
-    c.remove(); room = null;
-    $('room').setAttribute('aria-pressed', 'false');
-    canvas.hidden = document.querySelector('footer').hidden = false;
-    picker.hidden = $('film').hidden = $('filmKind').hidden = true;
-    notify('This browser cannot draw the VR room');
-    return;
-  }
-  const gl = room.gl;
-  let yaw = 0, pitch = 0, fov = 62, from = null, P, V;
-  const rotate = (x, y) => {      // Convert a screen point to a viewing ray
-    const vx = (2 * x / c.clientWidth - 1) / P[0], vy = (1 - 2 * y / c.clientHeight) / P[5];
-    return [0, 4, 8].map(i => V[i] * vx + V[i + 1] * vy - V[i + 2]);
-  };
-  c.onpointerdown = e => { c.setPointerCapture(e.pointerId); from = [e.clientX, e.clientY, yaw, pitch, false]; };
-  c.onpointermove = e => {
-    if (!from) return;
-    const dx = e.clientX - from[0], dy = e.clientY - from[1], turn = fov * Math.PI / 180 / c.clientHeight;
-    if (Math.hypot(dx, dy) > 5) from[4] = true;
-    if (!from[4]) return;
-    yaw = from[2] + dx * turn; pitch = Math.max(-1.2, Math.min(1.2, from[3] + dy * turn));
-  };
-  c.onpointerup = e => {
-    if (from && !from[4]) {
-      const d = rotate(e.offsetX, e.offsetY), far = DISTANCES[dIdx] / -d[2];
-      if (far > 0) aim(d[0] * far, d[1] * far);
+  const DISTANCES = [1.5, 1.0, 2.5];
+  let xrSession = null, dIdx = 0;
+  let crop = [0, 0, 1];
+  // Handle trigger hits in board-relative metres. Select a toolbar action, zoom
+  // at a board hit, or adjust viewing distance when the ray misses both.
+  function aim(x, y) {
+    if (!shown) return;
+    const aspect = shown.width / shown.height;
+    const width = Math.min(1.6, aspect);
+    const below = -width / aspect / 2 - BAR.gap - y;
+    if (below >= 0 && below <= BAR.height && Math.abs(x) < BAR.width / 2) {
+      const i = Math.floor((x / BAR.width + .5) * (SCENES.length + 2)) - 1;
+      if (i < 0) stepHistory(-1); else if (i < SCENES.length) setScene(i); else goLive();
+      return;
     }
-    from = null;
+    const u = .5 + x / width, v = .5 - y * aspect / width;
+    if (u < 0 || u > 1 || v < 0 || v > 1) {
+      dIdx = (dIdx + 1) % DISTANCES.length;
+      return;
+    }
+    const start = t => Math.min(.6, Math.max(0, t - .2));
+    crop = crop[2] === 1 ? [start(u), start(v), .4] : [0, 0, 1];
+  }
+  function selectBoard(event, ref) {
+    const pose = event.frame.getPose(event.inputSource.targetRaySpace, ref);
+    if (!pose) return;
+    const m = pose.transform.matrix, distance = reach(m);
+    if (distance > 0) aim(m[12] - m[8] * distance, m[13] - m[9] * distance);
+  }
+  // Intersect the controller's -Z ray with the board plane. Return 0 for a ray pointing away.
+  function reach(m) { return m[10] > .0001 ? Math.max(0, (m[14] + DISTANCES[dIdx]) / m[10]) : 0; }
+  // Build each controller's hand mesh, pointer ray and hit marker.
+  function handsNow(session, frame, ref) {
+    const list = [];
+    for (const source of session.inputSources || []) {
+      const pose = source.targetRayMode !== 'gaze' && frame.getPose(source.targetRaySpace, ref);
+      if (!pose) continue;
+      const m = pose.transform.matrix, distance = reach(m), at = d => [m[12] - m[8] * d, m[13] - m[9] * d, m[14] - m[10] * d];
+      const [x, y] = at(distance), aspect = shown ? shown.width / shown.height : 4 / 3;
+      const w = Math.min(1.6, aspect) / 2, h = w / aspect;
+      const dot = distance > 0 && Math.abs(x) < w && y < h && y > -h - BAR.gap - BAR.height;
+      const press = i => source.gamepad?.buttons[i]?.value || 0;
+      const held = source.gripSpace && frame.getPose(source.gripSpace, ref);
+      const grip = held && Float32Array.from(held.transform.matrix);
+      if (grip && source.handedness === 'left') for (let i = 0; i < 3; i++) grip[i] *= -1;   // Mirror the right-hand geometry for the left controller
+      list.push({
+        from: at(0), to: at(dot ? distance : 3), dot, trigger: press(0), grip,
+        parts: grip && handParts(press(0), press(1))
+      });
+    }
+    return list;
+  }
+  const xrBtn = $('xr');
+  if (navigator.xr) {
+    // Retry because the headset may become available after page load.
+    let had;
+    const findHeadset = async () => {
+      const ok = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
+      if (ok === had || xrSession) return;
+      had = ok;
+      xrBtn.hidden = xrBtn.disabled = !ok;
+      xrBtn.title = ok ? 'Trigger to zoom or press the bar under the board, aim outside to change distance, squeeze to return to live' : 'No VR headset found';
+    };
+    findHeadset();
+    setInterval(findHeadset, 3000);
+  } else {
+    xrBtn.title = window.isSecureContext ? 'This browser has no WebXR'
+      : 'VR needs a secure page: open with https:// or localhost (see README)';
+  }
+  xrBtn.onclick = async () => {
+    if (xrSession) {
+      xrSession.end();
+      return;
+    }
+    let session;
+    try {
+      session = await navigator.xr.requestSession('immersive-vr');
+    } catch {
+      xrBtn.title = 'Could not open VR. Check headset permissions and try again.';
+      return;
+    }
+    setRoom(false);
+    xrSession = session;
+    xrBtn.textContent = 'Exit VR';
+    session.addEventListener('end', () => {
+      crop = [0, 0, 1];
+      xrSession = null;
+      xrBtn.textContent = 'VR';
+    });
+    let gl, r, ref;
+    try {
+      gl = glContext(document.createElement('canvas'), { xrCompatible: true });
+      r = makeRenderer(gl);
+      session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+      ref = await session.requestReferenceSpace('local');
+    } catch {
+      xrBtn.title = 'Cannot render VR on this device';
+      await session.end();
+      return;
+    }
+    session.addEventListener('select', e => selectBoard(e, ref));
+    // Grip input returns to live view without opening a saved board.
+    session.addEventListener('squeeze', () => { if (rewound) goLive(); });
+    // Render the scene from each eye pose to produce stereoscopic depth.
+    const onFrame = (t, frame) => {
+      session.requestAnimationFrame(onFrame);
+      r.begin(t, 1000 / (session.frameRate || 72));
+      const pose = frame.getViewerPose(ref);
+      if (!pose) return;
+      const layer = session.renderState.baseLayer;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);   // Clear the buffers to avoid preserving old tiles on the headset
+      const hands = handsNow(session, frame, ref);
+      for (const view of pose.views) {
+        const vp = layer.getViewport(view);
+        gl.viewport(vp.x, vp.y, vp.width, vp.height);
+        r.draw(view.projectionMatrix, view.transform.inverse.matrix, DISTANCES[dIdx], t);
+        r.hands(view.projectionMatrix, view.transform.inverse.matrix, hands);
+      }
+    };
+    session.requestAnimationFrame(onFrame);
   };
-  c.onpointercancel = () => { from = null; };
-  c.onwheel = e => { e.preventDefault(); fov = Math.max(28, Math.min(85, fov * Math.exp(e.deltaY * .001))); };
-  let drawn = 0;
-  const loop = now => {
+
+  // VR recording
+  // Simulate headset motion for recordings made without a headset.
+  // Follow recent board changes, lean in to read and add occasional side glances.
+  function viewMatrix(yaw, pitch, roll, at) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    // Head pose basis vectors: right, up and back.
+    const right = [cy, 0, sy], up = [sp * sy, cp, -sp * cy], back = [-cp * sy, sp, cp * cy];
+    const x = right.map((v, i) => cr * v + sr * up[i]), y = up.map((v, i) => cr * v - sr * right[i]);
+    const shift = a => -(a[0] * at[0] + a[1] * at[1] + a[2] * at[2]);
+    return new Float32Array([x[0], y[0], back[0], 0, x[1], y[1], back[1], 0, x[2], y[2], back[2], 0,
+    shift(x), shift(y), shift(back), 1]);
+  }
+
+  // Locate the latest changed region in board coordinates normalised to [0, 1].
+  function makeAttention() {
+    const c = document.createElement('canvas'), W = c.width = 48, H = c.height = 36;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    let old = null, seen = 0, spot = [.5, .5], next = 0;
+    return now => {
+      if (now < next || seen === version || !shown) return spot;
+      next = now + 200;
+      seen = version;
+      g.drawImage(shown, 0, 0, W, H);
+      const d = g.getImageData(0, 0, W, H).data, grey = new Float32Array(W * H);
+      let sum = 0, sx = 0, sy = 0;
+      for (let i = 0; i < grey.length; i++) {
+        grey[i] = d[4 * i] + d[4 * i + 1] + d[4 * i + 2];
+        const change = old ? Math.max(0, Math.abs(grey[i] - old[i]) - 20) : 0;
+        sum += change;
+        sx += change * (i % W + .5);
+        sy += change * ((i / W | 0) + .5);
+      }
+      old = grey;
+      if (sum > 60) spot = [spot[0] + .5 * (sx / sum / W - spot[0]), spot[1] + .5 * (sy / sum / H - spot[1])];
+      return spot;
+    };
+  }
+
+  // Turn the simulated viewer towards recent writing.
+  function makeHead(attention = makeAttention(), random = Math.random) {
+    const between = (a, b) => a + (b - a) * random();
+    let from = [0, 0, 0], to = [0, 0, 0], start = null, span = 1, until = 0, aside = true, began = 0;
+    const pose = now => {                           // Yaw, pitch and translation towards the board
+      const u = Math.min(1, Math.max(0, (now - start) / span));
+      const k = u * u * u * (10 - 15 * u + 6 * u * u);        // Ease motion at both ends of the transition
+      return from.map((v, i) => v + (to[i] - v) * k);
+    };
+    return (now, dist) => {
+      if (start === null) {
+        start = began = now;
+        until = now + 2500;
+      }
+      const spot = attention(now);
+      if (now >= until) {
+        from = pose(now);
+        const aspect = shown ? shown.width / shown.height : 4 / 3, w = Math.min(1.6, aspect);
+        const look = share => [share * Math.atan((spot[0] - .5) * w / dist),
+        share * Math.atan((spot[1] - .5) * w / aspect / dist)];
+        const choice = random();
+        let stay;
+        if (!aside && choice < .22) {               // Occasionally glance aside before returning to the board
+          to = [(random() < .5 ? -1 : 1) * between(.18, .36), between(-.06, .04), 0];
+          stay = between(500, 1000);
+          aside = true;
+        } else {                                    // Complete the turn through gaze alone
+          const near = choice > .7;
+          to = [...look(near ? 1.1 : .75), dist * (near ? between(.22, .38) : between(0, .1))];
+          stay = between(2000, 4500);
+          aside = false;
+        }
+        start = now;
+        span = 550 + 1100 * Math.hypot(to[0] - from[0], to[1] - from[1]) + 1500 * Math.abs(to[2] - from[2]);
+        until = now + span + stay;
+      }
+      const [yaw, pitch, near] = pose(now), t = (now - began) / 1000;
+      const wave = (hz, p) => Math.min(1, t / 2) * (Math.sin(6.283 * hz * t + p) - Math.sin(p));
+      return {
+        yaw: yaw + .006 * wave(.23, .4) + .002 * wave(.71, 2),
+        pitch: pitch + .005 * wave(.27, 1.3) + .0015 * wave(.83, .2),
+        roll: .05 * yaw + .006 * wave(.13, 2.2),
+        at: [.10 * Math.sin(yaw) + .012 * wave(.11, .9), .004 * wave(.25, 0) - .03 * near, -near + .010 * wave(.09, 1.7)],
+      };
+    };
+  }
+
+  let film = null;
+  const FILM_TYPES = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  function startFilm() {
+    const type = typeof MediaRecorder === 'undefined' ? null : FILM_TYPES.find(t => MediaRecorder.isTypeSupported(t));
+    if (!type) {
+      notify('This browser cannot record video. Use Chrome.');
+      return;
+    }
+    const c = document.createElement('canvas'), g = c.getContext('2d', { alpha: false });
+    c.width = 1920;
+    c.height = 1080;
+    const chunks = [], started = Date.now();
+    // Submit frames as drawn. Independent capture timing dropped frames in testing.
+    const byHand = typeof CanvasCaptureMediaStreamTrack !== 'undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
+    const stream = c.captureStream(byHand ? 0 : 30), track = stream.getVideoTracks()[0];
+    const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 14e6 });
+    const kind = $('filmKind').value;
+    let camera = null, awake = null;
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onerror = () => {
+      stopFilm();
+      notify('Recording stopped early');
+    };
+    recorder.onstop = () => {
+      const link = document.createElement('a'), url = URL.createObjectURL(new Blob(chunks, { type }));
+      const when = new Date(started - new Date().getTimezoneOffset() * 60000).toISOString();
+      link.href = url;
+      link.download = 'calypso-vr-' + when.slice(0, 19).replace(/[T:]/g, '-') + (type.includes('mp4') ? '.mp4' : '.webm');
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+    const mine = film = {
+      canvas: c, head: makeHead(), recorder,
+      add(vr) {
+        const W = c.width, H = c.height, split = kind === 'split';
+        const panel = (img, x, y, w, h, line) => {
+          g.beginPath();
+          g.roundRect(x, y, w, h, 16);
+          g.save();
+          g.clip();
+          g.drawImage(img, x, y, w, h);
+          g.restore();
+          if (line) {
+            g.lineWidth = 4;
+            g.strokeStyle = '#fff';
+            g.stroke();
+          }
+        };
+        if (split) {
+          const w = W / 2 - 36, h = Math.round(w * 9 / 16), y = Math.round((H - h) / 2);
+          g.fillStyle = '#cdd2d5';
+          g.fillRect(0, 0, W, H);
+          g.fillStyle = '#161616';
+          g.font = '600 34px system-ui,sans-serif';
+          g.fillText('Camera, board found automatically', 28, y - 28);
+          g.fillText('VR view', W / 2 + 12, y - 28);
+          if (camera) {
+            const ch = Math.round(w * camera.height / camera.width);
+            panel(camera, 24, y + (h - ch) / 2, w, ch);
+          }
+          panel(vr, W / 2 + 12, y, w, h);
+        } else {
+          g.drawImage(vr, 0, 0, W, H);
+          const w = 560, h = camera && Math.round(w * camera.height / camera.width);
+          if (camera) panel(camera, 36, H - h - 36, w, h, true);
+        }
+        if (byHand) track.requestFrame();
+        const s = Math.floor((Date.now() - started) / 1000);
+        $('filmTime').textContent = 'Stop ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      },
+      end() {
+        camera?.close();
+        camera = null;
+        awake?.release();
+      },
+    };
+    (async () => {                                  // Capture the camera preview locally on the host
+      for (let n = 0; film === mine && kind !== 'vr'; n++) {
+        const asked = performance.now();
+        try {
+          const reply = await fetch('camera.jpg?n=' + n, { cache: 'no-store' });
+          if (reply.status === 403) {
+            notify('The camera picture is only sent to the computer running Calypso');
+            return;
+          }
+          if (reply.status === 200) {
+            const picture = await createImageBitmap(await reply.blob());
+            if (film !== mine) {
+              picture.close();
+              return;
+            }
+            camera?.close();
+            camera = picture;
+          }
+        } catch { /* the sender is restarting */ }
+        await new Promise(done => setTimeout(done, Math.max(5, 33 - (performance.now() - asked))));
+      }
+    })();
+    navigator.wakeLock?.request('screen').then(l => {
+      film === mine ? awake = l : l.release();
+    }).catch(() => { });
+    crop = [0, 0, 1];
+    recorder.start(1000);
+    $('film').setAttribute('aria-pressed', 'true');
+    $('filmKind').disabled = true;
+    notify('Recording. Keep this tab in front.');
+  }
+  function stopFilm() {
+    if (!film) return;
+    const { recorder, end } = film;
+    film = null;
+    end();
+    if (recorder.state !== 'inactive') recorder.stop();
+    $('film').setAttribute('aria-pressed', 'false');
+    $('filmKind').disabled = false;
+    $('filmTime').textContent = 'Record';
+  }
+  $('film').onclick = () => { film ? stopFilm() : startFilm(); };
+  document.addEventListener('visibilitychange', () => {
+    if (film && !document.hidden) notify('The video stood still while this tab was hidden');
+  });
+
+  // Desktop VR preview
+  // Reuse the headset renderer. Drag to look around and click to trigger.
+  let room = null;
+  function setRoom(open) {
+    if (open === !!room) return;
+    if (open && !reader.hidden) setReader(false);
+    $('room').setAttribute('aria-pressed', String(open));
+    if (!open) stopFilm();
+    picker.hidden = $('film').hidden = $('filmKind').hidden = !open;
+    canvas.hidden = document.querySelector('footer').hidden = open;
+    if (!open) {
+      cancelAnimationFrame(room.raf);
+      room.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      room.canvas.remove();
+      room = null;
+      crop = [0, 0, 1];
+      draw();
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.id = 'roomView';
+    c.setAttribute('aria-label', 'VR room. Drag to look around, click the board to zoom, scroll to move closer.');
+    $('stage').prepend(c);
+    room = { canvas: c, raf: 0 };
+    let r;
+    try {
+      room.gl = glContext(c, { antialias: true });
+      r = makeRenderer(room.gl);
+    }
+    catch {
+      c.remove();
+      room = null;
+      $('room').setAttribute('aria-pressed', 'false');
+      canvas.hidden = document.querySelector('footer').hidden = false;
+      picker.hidden = $('film').hidden = $('filmKind').hidden = true;
+      notify('This browser cannot draw the VR room');
+      return;
+    }
+    const gl = room.gl;
+    let yaw = 0, pitch = 0, fov = 62, from = null, P, V;
+    const rotate = (x, y) => {      // Convert a screen point to a viewing ray
+      const vx = (2 * x / c.clientWidth - 1) / P[0], vy = (1 - 2 * y / c.clientHeight) / P[5];
+      return [0, 4, 8].map(i => V[i] * vx + V[i + 1] * vy - V[i + 2]);
+    };
+    c.onpointerdown = e => {
+      c.setPointerCapture(e.pointerId);
+      from = [e.clientX, e.clientY, yaw, pitch, false];
+    };
+    c.onpointermove = e => {
+      if (!from) return;
+      const dx = e.clientX - from[0], dy = e.clientY - from[1], turn = fov * Math.PI / 180 / c.clientHeight;
+      if (Math.hypot(dx, dy) > 5) from[4] = true;
+      if (!from[4]) return;
+      yaw = from[2] + dx * turn;
+      pitch = Math.max(-1.2, Math.min(1.2, from[3] + dy * turn));
+    };
+    c.onpointerup = e => {
+      if (from && !from[4]) {
+        const d = rotate(e.offsetX, e.offsetY), far = DISTANCES[dIdx] / -d[2];
+        if (far > 0) aim(d[0] * far, d[1] * far);
+      }
+      from = null;
+    };
+    c.onpointercancel = () => { from = null; };
+    c.onwheel = e => {
+      e.preventDefault();
+      fov = Math.max(28, Math.min(85, fov * Math.exp(e.deltaY * .001)));
+    };
+    let drawn = 0;
+    const loop = now => {
+      room.raf = requestAnimationFrame(loop);
+      if (now - drawn < 30) return;   // Cap desktop preview rendering at roughly 33 fps
+      drawn = now;
+      const dpr = Math.min(2, devicePixelRatio || 1);     // Retain text detail on high-density displays while capping render resolution
+      const w = film ? film.canvas.width : Math.max(1, Math.round(c.clientWidth * dpr));
+      const h = film ? film.canvas.height : Math.max(1, Math.round(c.clientHeight * dpr));
+      if (c.width !== w || c.height !== h) {
+        c.width = w;
+        c.height = h;
+      }
+      // Fit the complete board on narrow screens.
+      const f = Math.min(1 / Math.tan(fov * Math.PI / 360), 1.55 * w / h * 62 / fov), n = .1, z = 100;
+      P = new Float32Array([f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (z + n) / (n - z), -1, 0, 0, 2 * z * n / (n - z), 0]);
+      const head = film ? film.head(now, DISTANCES[dIdx]) : {
+        yaw: 0,
+        pitch: 0,
+        roll: 0,
+        at: [0, 0, 0]
+      };
+      V = viewMatrix(yaw + head.yaw, pitch + head.pitch, head.roll, head.at);
+      r.begin(now, 34);
+      gl.viewport(0, 0, w, h);
+      r.draw(P, V, DISTANCES[dIdx], now);
+      film?.add(c);
+    };
     room.raf = requestAnimationFrame(loop);
-    if (now - drawn < 30) return;   // Cap desktop preview rendering at roughly 33 fps
-    drawn = now;
-    const dpr = Math.min(2, devicePixelRatio || 1);     // Retain text detail on high-density displays while capping render resolution
-    const w = film ? film.canvas.width : Math.max(1, Math.round(c.clientWidth * dpr));
-    const h = film ? film.canvas.height : Math.max(1, Math.round(c.clientHeight * dpr));
-    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-    // Fit the complete board on narrow screens.
-    const f = Math.min(1 / Math.tan(fov * Math.PI / 360), 1.55 * w / h * 62 / fov), n = .1, z = 100;
-    P = new Float32Array([f * h / w, 0, 0, 0, 0, f, 0, 0, 0, 0, (z + n) / (n - z), -1, 0, 0, 2 * z * n / (n - z), 0]);
-    const head = film ? film.head(now, DISTANCES[dIdx]) : {yaw:0, pitch:0, roll:0, at:[0, 0, 0]};
-    V = viewMatrix(yaw + head.yaw, pitch + head.pitch, head.roll, head.at);
-    r.begin(now, 34);
-    gl.viewport(0, 0, w, h);
-    r.draw(P, V, DISTANCES[dIdx], now);
-    film?.add(c);
-  };
-  room.raf = requestAnimationFrame(loop);
-}
-$('room').onclick = () => setRoom(!room);
-if (location.hash === '#xrtest' || location.hash === '#room') setRoom(true);
+  }
+  $('room').onclick = () => setRoom(!room);
+  if (location.hash === '#xrtest' || location.hash === '#room') setRoom(true);
 
-syncClock();
-setInterval(syncClock, 30000);
-pollFrames();
-pollHistory();
+  syncClock();
+  setInterval(syncClock, 30000);
+  pollFrames();
+  pollHistory();
 })();
 </script>
 </body>

@@ -1,4 +1,5 @@
 """Colour should survive the default scan at both camera scales."""
+
 import cv2
 import numpy as np
 import pytest
@@ -19,13 +20,13 @@ def chart(size, opacity, width, noise=0.6):
     ink = cv2.cvtColor(hsv[None], cv2.COLOR_HSV2BGR)[0]
     sample = []
     for i, pigment in enumerate(ink):
-        y = (i+1) * h // 10
+        y = (i + 1) * h // 10
         sample.append(y)
-        paper[y:y+width, w//6:2*w//3] *= 1 - opacity * (1 - pigment / 255.)
-    paper[9*h//10:9*h//10+width, w//6:2*w//3] *= .25
+        paper[y:y + width, w // 6:2 * w // 3] *= 1 - opacity * (1 - pigment / 255.)
+    paper[9 * h // 10:9 * h // 10 + width, w // 6:2 * w // 3] *= .25
     paper = cv2.GaussianBlur(paper, (0, 0), .65)
     paper += np.random.default_rng(42).normal(0, noise, paper.shape)
-    return np.uint8(paper + .5), np.array(sample) + width//2
+    return np.uint8(paper + .5), np.array(sample) + width // 2
 
 
 @pytest.mark.parametrize("small,width,opacity", [
@@ -36,15 +37,15 @@ def test_marker_hues_survive_warm_light(small, width, opacity):
     frame, rows = chart(size, opacity, width)
     scan = Cleaner("scan")
     out = scan.scan_small(frame, size) if small else scan(frame)
-    sample = np.uint8(np.median(out[rows, size[0]//4:size[0]//2], axis=1))
+    sample = np.uint8(np.median(out[rows, size[0] // 4:size[0] // 2], axis=1))
     hue = cv2.cvtColor(sample[None], cv2.COLOR_BGR2HSV)[0, :, 0]
     error = np.abs(hue.astype(int) - HUES)
     assert np.all(np.ptp(sample, axis=1) >= 70), sample
-    assert np.all(np.minimum(error, 180-error) <= 7), hue
-    neutral = out[9*size[1]//10+width//2, size[0]//4:size[0]//2]
+    assert np.all(np.minimum(error, 180 - error) <= 7), hue
+    neutral = out[9 * size[1] // 10 + width // 2, size[0] // 4:size[0] // 2]
     assert np.median(np.ptp(neutral, axis=1)) < 10
     assert np.median(neutral) < 60
-    assert (out[:, -size[0]//5:].min(axis=2) < 210).mean() < .002
+    assert (out[:, -size[0] // 5:].min(axis=2) < 210).mean() < .002
 
 
 def test_history_preserves_one_pixel_colour():
@@ -60,10 +61,10 @@ def test_history_preserves_one_pixel_colour():
 def test_coloured_marker_fills_do_not_turn_white_in_the_middle(small):
     w, h = (320, 220) if small else (1100, 720)
     paper = np.full((h, w, 3), (155, 189, 215), np.uint8)
-    cv2.circle(paper, (w//2, h//2), h//15, (38, 43, 181), -1)
+    cv2.circle(paper, (w // 2, h // 2), h // 15, (38, 43, 181), -1)
     scan = Cleaner("scan")
     out = scan.scan_small(paper, (w, h)) if small else scan(paper)
-    b, g, r = out[h//2, w//2]
+    b, g, r = out[h // 2, w // 2]
     assert r > 140 and max(b, g) < 75
 
 

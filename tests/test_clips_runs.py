@@ -1,4 +1,5 @@
 """Test-run tooling: clips.toml round trip, the corner marker's logic, bench/runs.py."""
+
 import sys
 from pathlib import Path
 
@@ -25,12 +26,12 @@ def test_save_truth_adds_and_replaces(tmp_path):
     p = tmp_path / "clips" / "clips.toml"
     save_truth(p, "c.mp4", 0, Q)
     save_truth(p, "c.mp4", 300, np.float32(Q) + 40)
-    save_truth(p, "c.mp4", 0, np.float32(Q) + 1)          # re-mark frame 0
+    save_truth(p, "c.mp4", 0, np.float32(Q) + 1)  # re-mark frame 0
     (c,) = load(p)
     assert c["truth_frames"] == [0, 300]
     assert c["truth"][0][0] == [101.0, 51.0]
     assert np.allclose(truth_at(c, 10), np.float32(Q) + 1)
-    assert np.allclose(truth_at(c, 300), np.float32(Q) + 40)   # after the camera bump
+    assert np.allclose(truth_at(c, 300), np.float32(Q) + 40)  # after the camera bump
     assert truth_at({"truth_frames": [5], "truth": [Q]}, 2) is None
 
 
@@ -43,9 +44,9 @@ def test_bad_toml_is_rejected(tmp_path):
 
 def test_marks_scale_undo_and_order():
     m = Marks(scale=0.5)
-    for x, y in [(440, 300), (60, 320), (50, 25), (450, 40)]:   # display px, any order
+    for x, y in [(440, 300), (60, 320), (50, 25), (450, 40)]:  # display px, any order
         m.click(x, y)
-    m.click(1, 1)                                                # a 5th click is ignored
+    m.click(1, 1)  # Ignore clicks after the four reference corners
     q = m.corners()
     assert np.allclose(q, [[100, 50], [900, 80], [880, 600], [120, 640]])
     m.undo()

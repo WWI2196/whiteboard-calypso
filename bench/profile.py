@@ -5,6 +5,7 @@
 1080p, a person walking across the board, 30 fps clock (as in the live app). Cases:
 markers, no markers, far mode; each with the C++ core and in pure Python.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,8 +31,13 @@ def measure(mode: str, n: int = 150) -> dict:
     else:
         s.detect.method = "edges"
     pipe = Pipeline(s.validate())
-    frames = [render(QUAD_30, markers=mode == "markers", seed=k,
-                     people=[(500 + 25 * k, 900, 170, 330)]).frame for k in range(24)]
+    frames = [
+        render(
+            QUAD_30, markers=mode == "markers", seed=k, people=[(500 + 25 * k, 900, 170, 330)]
+        ).frame
+        for k in range(24)
+    ]
+    # Warm the pipeline before recording steady-state timings.
     for i in range(30):
         pipe.process(frames[i % 24], now=i / 30)
     tot = dict.fromkeys(STAGES, 0.0)
@@ -61,7 +67,11 @@ def main():
     for case in ("markers", "edges", "far"):
         for b in ("C++", "Python"):
             r = res[b][case]
-            lines.append(f"| {case} | {b} | " + " | ".join(f"{r[k]:.1f}" for k in STAGES) + f" | {r['worst']:.1f} |")
+            lines.append(
+                f"| {case} | {b} | "
+                + " | ".join(f"{r[k]:.1f}" for k in STAGES)
+                + f" | {r['worst']:.1f} |"
+            )
     text = "\n".join(lines)
     print(text)
     (HERE / "profile.md").write_text(text + "\n")

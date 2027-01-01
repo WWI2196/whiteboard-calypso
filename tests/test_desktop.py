@@ -1,4 +1,5 @@
 """Desktop launcher, Windows identity matching and Docker's browser input."""
+
 import sys
 import threading
 from http.client import HTTPConnection
@@ -16,12 +17,17 @@ from scenes import QUAD_30, render
 @pytest.mark.parametrize("backend", ["MSMF", "DSHOW"])
 def test_windows_id_follows_backend_and_device_path(monkeypatch, backend):
     api = getattr(cv2, "CAP_" + backend)
-    cameras = [SimpleNamespace(index=i, backend=api, path=f"usb-device-{i}", name="USB")
-               for i in range(2)]
+    cameras = [
+        SimpleNamespace(index=i, backend=api, path=f"usb-device-{i}", name="USB") for i in range(2)
+    ]
+
     def enum(requested):
         assert requested == api
         return cameras
-    monkeypatch.setitem(sys.modules, "cv2_enumerate_cameras", SimpleNamespace(enumerate_cameras=enum))
+
+    monkeypatch.setitem(
+        sys.modules, "cv2_enumerate_cameras", SimpleNamespace(enumerate_cameras=enum)
+    )
     monkeypatch.setattr(camera_id.platform, "system", lambda: "Windows")
     monkeypatch.setattr(cv2.videoio_registry, "enumerateDevices",
                         lambda api: [SimpleNamespace(cam_idx=i, cam_name="USB") for i in (0, 1)], raising=False)
@@ -57,7 +63,7 @@ def test_preview_is_local_and_processes_board():
         try:
             port = srv.server_port
             headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "image/jpeg",
-                       "X-Capture": "a"*36}
+                       "X-Capture": "a" * 36}
             def send(path, body, hdr=headers):
                 client = HTTPConnection("127.0.0.1", port, timeout=10)
                 try:

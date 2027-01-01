@@ -1,4 +1,5 @@
 """Checks for camera guidance, distant writing, presenter protection and history."""
+
 import cv2
 import numpy as np
 

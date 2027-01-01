@@ -5,6 +5,7 @@
 `plain` cleans every frame, in turn, and searches for the board every time. `optimised` is the
 program as it runs live. Both get the clip at 30 frames a second and skip what they miss.
 """
+
 import sys
 import time
 
@@ -29,7 +30,7 @@ def run(frames, plain: bool) -> str:
         frame = frames[k // 3 % len(frames)]
         if plain:
             p.stable.sample_dt = 0
-            p.process(frame, now=time.perf_counter())     # Disable worker threads
+            p.process(frame, now=time.perf_counter())  # Disable worker threads
         else:
             p.process(frame)
         n += 1

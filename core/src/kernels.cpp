@@ -12,13 +12,19 @@ namespace calypso {
 
 namespace {
 
-inline double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
-inline float clamp01f(float v) { return v < 0.f ? 0.f : (v > 1.f ? 1.f : v); }
+inline double clamp01(double v) {
+    return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
+}
+inline float clamp01f(float v) {
+    return v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+}
 
 // numpy.linspace(start, stop, num)[k], including numpy's exact final value.
 inline double linspace_at(double start, double stop, int num, int k) {
-    if (num == 1) return start;
-    if (k == num - 1) return stop;
+    if (num == 1)
+        return start;
+    if (k == num - 1)
+        return stop;
     const double step = (stop - start) / (num - 1);
     return k * step + start;
 }
@@ -50,11 +56,10 @@ inline Point inward_normal(const Point& a, const Point& b, const Point& centre, 
 
 // Partition rows among worker threads. The Python caller releases the GIL
 // while the kernel runs so capture and viewer threads can continue.
-template <class F>
-void parallel_rows(int rows, F&& f, int min_rows_per_thread = 48) {
+template <class F> void parallel_rows(int rows, F&& f, int min_rows_per_thread = 48) {
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
-    const int n = static_cast<int>(std::min<unsigned>(std::min(hw, 8u),
-                                                     static_cast<unsigned>(std::max(1, rows / min_rows_per_thread))));
+    const int n = static_cast<int>(std::min<unsigned>(
+        std::min(hw, 8u), static_cast<unsigned>(std::max(1, rows / min_rows_per_thread))));
     if (n <= 1) {
         f(0, rows);
         return;
@@ -63,10 +68,12 @@ void parallel_rows(int rows, F&& f, int min_rows_per_thread = 48) {
     const int chunk = (rows + n - 1) / n;
     for (int i = 1; i < n; ++i) {
         const int a = i * chunk, b = std::min(rows, a + chunk);
-        if (a < b) pool.emplace_back([&f, a, b] { f(a, b); });
+        if (a < b)
+            pool.emplace_back([&f, a, b] { f(a, b); });
     }
     f(0, std::min(rows, chunk));
-    for (auto& t : pool) t.join();
+    for (auto& t : pool)
+        t.join();
 }
 
 inline Point centre_of(const Point q[4]) {
@@ -92,7 +99,8 @@ void side_support(const uint8_t* gray, int h, int w, const Point quad[4], double
                 continue;
             const float vi = gray[static_cast<int>(iy) * w + static_cast<int>(ix)];
             const float vo = gray[static_cast<int>(oy) * w + static_cast<int>(ox)];
-            if (vi - vo >= step) ++hits;
+            if (vi - vo >= step)
+                ++hits;
         }
         out[i] = static_cast<float>(hits) / static_cast<float>(samples);
     }
@@ -124,10 +132,12 @@ void fit_line_huber(const std::vector<Point>& pts, double c, int iterations, dou
         const double theta = 0.5 * std::atan2(2.0 * sxy, sxx - syy);
         vx = std::cos(theta);
         vy = std::sin(theta);
-        if (it == iterations) break;
+        if (it == iterations)
+            break;
         for (size_t i = 0; i < n; ++i) {
             const double r = std::fabs(-(pts[i].x - mx) * vy + (pts[i].y - my) * vx);
-            wgt[i] = r <= c ? 1.0 : c / r;  // Huber weight decreases with distance beyond the cutoff
+            wgt[i] =
+                r <= c ? 1.0 : c / r;  // Huber weight decreases with distance beyond the cutoff
         }
     }
     line[0] = mx;
@@ -138,8 +148,8 @@ void fit_line_huber(const std::vector<Point>& pts, double c, int iterations, dou
 
 // Find the steepest luminance transitions along each side normal. Fit a line
 // to each side and intersect adjacent lines to refine the corners.
-bool refine_quad(const float* gray, int h, int w, const Point quad[4], int search,
-                 int samples, double min_step, Point out[4]) {
+bool refine_quad(const float* gray, int h, int w, const Point quad[4], int search, int samples,
+                 double min_step, Point out[4]) {
     const Point c = centre_of(quad);
     const int L = 2 * search + 1;
     std::vector<float> prof(L);
@@ -165,7 +175,8 @@ bool refine_quad(const float* gray, int h, int w, const Point quad[4], int searc
                 }
                 prof[j] = gray[static_cast<int>(yi) * w + static_cast<int>(xi)];
             }
-            if (!inside) continue;
+            if (!inside)
+                continue;
             // Profile runs from outside (j = 0) to inside (j = L - 1): inside minus outside.
             int best = 0;
             float best_step = prof[2] - prof[0];
@@ -176,9 +187,11 @@ bool refine_quad(const float* gray, int h, int w, const Point quad[4], int searc
                     best = j;
                 }
             }
-            if (best_step > min_step) pts.push_back({ppx[best + 1], ppy[best + 1]});
+            if (best_step > min_step)
+                pts.push_back({ppx[best + 1], ppy[best + 1]});
         }
-        if (static_cast<int>(pts.size()) < samples / 4) return false;
+        if (static_cast<int>(pts.size()) < samples / 4)
+            return false;
         double ln[4];
         fit_line_huber(pts, 1.0, 10, ln);
         // Homogeneous line through (x0, y0) with direction (vx, vy).
@@ -194,14 +207,17 @@ bool refine_quad(const float* gray, int h, int w, const Point quad[4], int searc
         const double py = l1[2] * l2[0] - l1[0] * l2[2];
         // Intersect homogeneous lines with a cross product, then normalise by z.
         const double pz = l1[0] * l2[1] - l1[1] * l2[0];
-        if (std::fabs(pz) < 1e-9) return false;
+        if (std::fabs(pz) < 1e-9)
+            return false;
         res[k] = {px / pz, py / pz};
     }
     for (int k = 0; k < 4; ++k) {
         const double dx = res[k].x - quad[k].x, dy = res[k].y - quad[k].y;
-        if (std::sqrt(dx * dx + dy * dy) > 4.0 * search) return false;  // Reject a corner that moved beyond the refinement limit
+        if (std::sqrt(dx * dx + dy * dy) > 4.0 * search)
+            return false;  // Reject a corner that moved beyond the refinement limit
     }
-    for (int k = 0; k < 4; ++k) out[k] = res[k];
+    for (int k = 0; k < 4; ++k)
+        out[k] = res[k];
     return true;
 }
 
@@ -212,7 +228,8 @@ void hysteresis(const uint8_t* values, int h, int w, uint8_t lo, uint8_t hi, uin
     std::vector<int> stack;
     stack.reserve(4096);
     for (size_t s = 0; s < N; ++s) {
-        if (values[s] < hi || out[s]) continue;
+        if (values[s] < hi || out[s])
+            continue;
         out[s] = 255;
         stack.push_back(static_cast<int>(s));
         while (!stack.empty()) {
@@ -221,10 +238,12 @@ void hysteresis(const uint8_t* values, int h, int w, uint8_t lo, uint8_t hi, uin
             const int y = p / w, x = p % w;
             for (int dy = -1; dy <= 1; ++dy) {
                 const int yy = y + dy;
-                if (yy < 0 || yy >= h) continue;
+                if (yy < 0 || yy >= h)
+                    continue;
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int xx = x + dx;
-                    if (xx < 0 || xx >= w || (dx == 0 && dy == 0)) continue;
+                    if (xx < 0 || xx >= w || (dx == 0 && dy == 0))
+                        continue;
                     const int q = yy * w + xx;
                     if (!out[q] && values[q] >= lo) {
                         out[q] = 255;
@@ -273,45 +292,49 @@ void compose(const uint8_t* norm, const uint8_t* alpha, const uint8_t* gate, int
     if (mode != ComposeMode::Mono) {
         for (int a8 = 0; a8 < 256; ++a8) {
             const float am = std::max(a8 / 255.0f, 1e-3f);
-            for (int v = 0; v < 256; ++v) ink_lut[a8 * 256 + v] = clamp01f(1.0f - (1.0f - v / 255.0f) / am);
+            for (int v = 0; v < 256; ++v)
+                ink_lut[a8 * 256 + v] = clamp01f(1.0f - (1.0f - v / 255.0f) / am);
         }
     }
     const uint8_t blank = mode == ComposeMode::Dark
                               ? static_cast<uint8_t>(clamp01f(dark_bg) * 255.0f + 0.5f)
                               : static_cast<uint8_t>(255);
     parallel_rows(h, [&](int y0, int y1) {
-    for (size_t p = static_cast<size_t>(y0) * w; p < static_cast<size_t>(y1) * w; ++p) {
-        uint8_t* o = out + 3 * p;
-        const float cov = tone_lut[alpha[p]] * (gate[p] / 255.0f);
-        if (cov == 0.0f) {  // Use the exact board colour at zero ink coverage
-            o[0] = o[1] = o[2] = blank;
-            continue;
-        }
-        const uint8_t* n = norm + 3 * p;
-        float res[3];
-        if (mode == ComposeMode::Mono) {
-            res[0] = res[1] = res[2] = 1.0f - cov;
-        } else {
-            const float* row = &ink_lut[alpha[p] * 256];
-            const float ink[3] = {row[n[0]], row[n[1]], row[n[2]]};
-            if (mode == ComposeMode::Colour) {
-                for (int ch = 0; ch < 3; ++ch) res[ch] = 1.0f - cov * (1.0f - ink[ch]);
-            } else {  // In dark mode, map black ink to light grey
-                const float mx = std::max(ink[0], std::max(ink[1], ink[2]));
-                const float mn = std::min(ink[0], std::min(ink[1], ink[2]));
-                float light[3];
-                if (mx - mn < 0.25f) {
-                    light[0] = light[1] = light[2] = 0.92f;
-                } else {
-                    const float m = std::max(mx, 1e-3f);
-                    for (int ch = 0; ch < 3; ++ch) light[ch] = ink[ch] / m;
-                }
-                for (int ch = 0; ch < 3; ++ch) res[ch] = dark_bg * (1.0f - cov) + light[ch] * cov;
+        for (size_t p = static_cast<size_t>(y0) * w; p < static_cast<size_t>(y1) * w; ++p) {
+            uint8_t* o = out + 3 * p;
+            const float cov = tone_lut[alpha[p]] * (gate[p] / 255.0f);
+            if (cov == 0.0f) {  // Use the exact board colour at zero ink coverage
+                o[0] = o[1] = o[2] = blank;
+                continue;
             }
+            const uint8_t* n = norm + 3 * p;
+            float res[3];
+            if (mode == ComposeMode::Mono) {
+                res[0] = res[1] = res[2] = 1.0f - cov;
+            } else {
+                const float* row = &ink_lut[alpha[p] * 256];
+                const float ink[3] = {row[n[0]], row[n[1]], row[n[2]]};
+                if (mode == ComposeMode::Colour) {
+                    for (int ch = 0; ch < 3; ++ch)
+                        res[ch] = 1.0f - cov * (1.0f - ink[ch]);
+                } else {  // In dark mode, map black ink to light grey
+                    const float mx = std::max(ink[0], std::max(ink[1], ink[2]));
+                    const float mn = std::min(ink[0], std::min(ink[1], ink[2]));
+                    float light[3];
+                    if (mx - mn < 0.25f) {
+                        light[0] = light[1] = light[2] = 0.92f;
+                    } else {
+                        const float m = std::max(mx, 1e-3f);
+                        for (int ch = 0; ch < 3; ++ch)
+                            light[ch] = ink[ch] / m;
+                    }
+                    for (int ch = 0; ch < 3; ++ch)
+                        res[ch] = dark_bg * (1.0f - cov) + light[ch] * cov;
+                }
+            }
+            for (int ch = 0; ch < 3; ++ch)
+                o[ch] = static_cast<uint8_t>(clamp01f(res[ch]) * 255.0f + 0.5f);
         }
-        for (int ch = 0; ch < 3; ++ch)
-            o[ch] = static_cast<uint8_t>(clamp01f(res[ch]) * 255.0f + 0.5f);
-    }
     });
 }
 
@@ -330,49 +353,57 @@ void range_over_frames(const uint8_t* stack, int n, int h, int w, uint8_t* out) 
 }
 
 // Update stationary, unoccluded cells and return the number copied.
-int stable_update(uint8_t* board, uint8_t* board_raw, const uint8_t* cleaned,
-                  const uint8_t* small, int H, int W, int h, int w, const int* ys,
-                  const int* xs, const int* ys_s, const int* xs_s, int gy, int gx,
-                  const uint8_t* skip, const uint8_t* objects, const int32_t* still,
-                  int n_object, double diff_thresh) {
+int stable_update(uint8_t* board, uint8_t* board_raw, const uint8_t* cleaned, const uint8_t* small,
+                  int H, int W, int h, int w, const int* ys, const int* xs, const int* ys_s,
+                  const int* xs_s, int gy, int gx, const uint8_t* skip, const uint8_t* objects,
+                  const int32_t* still, int n_object, double diff_thresh) {
     (void)H;
     (void)h;
     std::atomic<int> copied{0};
-    parallel_rows(gy, [&](int j0, int j1) {
-        for (int j = j0; j < j1; ++j) {
-            for (int i = 0; i < gx; ++i) {
-                const int cell = j * gx + i;
-                if (skip[cell]) continue;
-                const int y0 = ys[j], y1 = ys[j + 1], x0 = xs[i], x1 = xs[i + 1];
-                if (y1 <= y0 || x1 <= x0) continue;
-                // Sum of absolute differences in integers, so the compiler vectorises it.
-                uint64_t sum = 0;
-                const int n = (x1 - x0) * 3;
-                for (int y = y0; y < y1; ++y) {
-                    const uint8_t* a = cleaned + (static_cast<size_t>(y) * W + x0) * 3;
-                    const uint8_t* b = board + (static_cast<size_t>(y) * W + x0) * 3;
-                    uint32_t rs = 0;
-                    for (int k = 0; k < n; ++k) {
-                        const int d = static_cast<int>(a[k]) - static_cast<int>(b[k]);
-                        rs += static_cast<uint32_t>(d < 0 ? -d : d);
+    parallel_rows(
+        gy,
+        [&](int j0, int j1) {
+            for (int j = j0; j < j1; ++j) {
+                for (int i = 0; i < gx; ++i) {
+                    const int cell = j * gx + i;
+                    if (skip[cell])
+                        continue;
+                    const int y0 = ys[j], y1 = ys[j + 1], x0 = xs[i], x1 = xs[i + 1];
+                    if (y1 <= y0 || x1 <= x0)
+                        continue;
+                    // Sum of absolute differences in integers, so the compiler vectorises it.
+                    uint64_t sum = 0;
+                    const int n = (x1 - x0) * 3;
+                    for (int y = y0; y < y1; ++y) {
+                        const uint8_t* a = cleaned + (static_cast<size_t>(y) * W + x0) * 3;
+                        const uint8_t* b = board + (static_cast<size_t>(y) * W + x0) * 3;
+                        uint32_t rs = 0;
+                        for (int k = 0; k < n; ++k) {
+                            const int d = static_cast<int>(a[k]) - static_cast<int>(b[k]);
+                            rs += static_cast<uint32_t>(d < 0 ? -d : d);
+                        }
+                        sum += rs;
                     }
-                    sum += rs;
+                    const double mean =
+                        static_cast<double>(sum) / (static_cast<double>(y1 - y0) * n);
+                    if (mean <= diff_thresh)
+                        continue;  // Ignore differences below the update threshold
+                    if (objects[cell] && still[cell] < n_object)
+                        continue;  // Require broad changes to stay still longer
+                    for (int y = y0; y < y1; ++y) {
+                        const size_t off = (static_cast<size_t>(y) * W + x0) * 3;
+                        std::memcpy(board + off, cleaned + off, static_cast<size_t>(n));
+                    }
+                    for (int y = ys_s[j]; y < ys_s[j + 1]; ++y) {
+                        const size_t off = static_cast<size_t>(y) * w + xs_s[i];
+                        std::memcpy(board_raw + off, small + off,
+                                    static_cast<size_t>(xs_s[i + 1] - xs_s[i]));
+                    }
+                    copied.fetch_add(1, std::memory_order_relaxed);
                 }
-                const double mean = static_cast<double>(sum) / (static_cast<double>(y1 - y0) * n);
-                if (mean <= diff_thresh) continue;                        // Ignore differences below the update threshold
-                if (objects[cell] && still[cell] < n_object) continue;    // Require broad changes to stay still longer
-                for (int y = y0; y < y1; ++y) {
-                    const size_t off = (static_cast<size_t>(y) * W + x0) * 3;
-                    std::memcpy(board + off, cleaned + off, static_cast<size_t>(n));
-                }
-                for (int y = ys_s[j]; y < ys_s[j + 1]; ++y) {
-                    const size_t off = static_cast<size_t>(y) * w + xs_s[i];
-                    std::memcpy(board_raw + off, small + off, static_cast<size_t>(xs_s[i + 1] - xs_s[i]));
-                }
-                copied.fetch_add(1, std::memory_order_relaxed);
             }
-        }
-    }, /*min_rows_per_thread=*/2);
+        },
+        /*min_rows_per_thread=*/2);
     return copied.load();
 }
 

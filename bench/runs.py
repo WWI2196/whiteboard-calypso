@@ -11,6 +11,7 @@ and found (red) corners. Then one Markdown table.
 Corner error is the largest distance to the hand-marked corners. Correct means under 15 px
 at 1080p, scaled with clip height (same rule as bench/stress.py).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -42,7 +43,9 @@ def settings_for(clip: dict, base: Path | None = None):
         s.board.margin_cm = clip.get("margin_cm", s.board.margin_cm)
     if clip.get("method"):
         s.detect.method = clip["method"]
-    s.occlusion.segmenter = clip.get("segmenter", s.occlusion.segmenter)     # Live capture enables deblurring automatically
+    s.occlusion.segmenter = clip.get(
+        "segmenter", s.occlusion.segmenter
+    )  # Live capture enables deblurring automatically
     if clip.get("calibration"):
         s.camera.calibration = str(base / clip["calibration"]) if base else clip["calibration"]
     return s.validate()
@@ -73,7 +76,7 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
         r = pipe.process(frame, now=i / fps)
         truth = truth_at(clip, i)
         if truth is not None and pipe.undistort is not None:
-            truth = pipe.undistort.points(truth)     # Ground truth is marked in raw frame coordinates
+            truth = pipe.undistort.points(truth)  # Ground truth is marked in raw frame coordinates
         err = None
         if r.pose is not None:
             angles.append(r.pose.angle_deg)
@@ -99,7 +102,9 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
                       "" if err is None else f"{err:.2f}", *[f"{stage_ms[k][-1]:.2f}" for k in STAGES],
                       f"{total_ms[-1]:.2f}", "; ".join(r.warnings)])
         if r.board_view is not None and i in (n_total // 2, n_total - 1):
-            cv2.imwrite(str(out / f"{stem}_board_{'mid' if i == n_total // 2 else 'end'}.jpg"), r.board_view)
+            cv2.imwrite(
+                str(out / f"{stem}_board_{'mid' if i == n_total // 2 else 'end'}.jpg"), r.board_view
+            )
         i += 1
     wall = time.perf_counter() - t0
     log_fh.close()
@@ -117,16 +122,20 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
     e = np.array(errs) if errs else np.array([np.nan])
     finite = e[np.isfinite(e)]
     return {
-        "file": clip["file"], "frames": i, "found": found / max(i, 1),
+        "file": clip["file"],
+        "frames": i,
+        "found": found / max(i, 1),
         "correct": float(np.mean(e < tol)) if errs else float("nan"),
         "median": float(np.median(finite)) if finite.size else float("nan"),
         "p95": float(np.percentile(finite, 95)) if finite.size else float("nan"),
-        "worst": float(e.max()) if errs else float("nan"), "worst_frame": worst[4],
+        "worst": float(e.max()) if errs else float("nan"),
+        "worst_frame": worst[4],
         "ms": float(np.mean(total_ms)) if total_ms else 0.0,
         "angle": float(np.median(angles)) if angles else float("nan"),
         "fps": i / wall if wall > 0 else 0.0,
         "stages": {k: float(np.mean(v)) if v else 0.0 for k, v in stage_ms.items()},
-        "warnings": warn, "clip": clip,
+        "warnings": warn,
+        "clip": clip,
     }
 
 
@@ -148,7 +157,9 @@ def table(results: list[dict]) -> str:
         c = r.get("clip", {})
         cond = " | ".join(str(c.get(x, "")) for x in CONDITIONS)
         if "error" in r:
-            out.append(f"| {k} | {r['file']} | {cond} | " + " | ".join(["-"] * 10) + f" | {r['error']} |")
+            out.append(
+                f"| {k} | {r['file']} | {cond} | " + " | ".join(["-"] * 10) + f" | {r['error']} |"
+            )
             continue
         note = c.get("notes", "")
         if c.get("expect_fail"):
@@ -163,7 +174,9 @@ def table(results: list[dict]) -> str:
             "| Clip | " + " | ".join(STAGES) + " |", "|---|" + "---:|" * len(STAGES)]
     for r in results:
         if "stages" in r:
-            out.append(f"| {r['file']} | " + " | ".join(f"{r['stages'][k]:.1f}" for k in STAGES) + " |")
+            out.append(
+                f"| {r['file']} | " + " | ".join(f"{r['stages'][k]:.1f}" for k in STAGES) + " |"
+            )
     return "\n".join(out)
 
 
@@ -200,19 +213,25 @@ def make_demo(folder: Path) -> Path:
 
 
 def main(argv=None) -> list[dict]:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--clips", default=str(ROOT / "clips" / "clips.toml"))
     ap.add_argument("--out", default=str(ROOT / "logs"))
     ap.add_argument("--table", default=str(ROOT / "bench" / "runs.md"))
-    ap.add_argument("--demo", action="store_true", help="make synthetic demo clips in logs/demo first")
+    ap.add_argument(
+        "--demo", action="store_true", help="make synthetic demo clips in logs/demo first"
+    )
     a = ap.parse_args(argv)
     clips_path = Path(a.clips)
     if a.demo:
         clips_path = make_demo(Path(a.out) / "demo")
     clips = load(clips_path)
     if not clips:
-        print(f"no clips in {clips_path}: record some, list them there (see calypso/clips.py), "
-              "mark corners with `calypso mark <clip>`; or try --demo")
+        print(
+            f"no clips in {clips_path}: record some, list them there (see calypso/clips.py), "
+            "mark corners with `calypso mark <clip>`; or try --demo"
+        )
         return []
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

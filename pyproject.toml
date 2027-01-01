@@ -5,7 +5,7 @@ description = "Calypso: point any camera at any whiteboard and get a clean, live
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "opencv-contrib-python>=4.10",   # same package mediapipe uses: one cv2, no clash
+  "opencv-contrib-python>=4.10",  # Share the cv2 distribution used by MediaPipe.
   "numpy>=1.26",
   "cv2-enumerate-cameras==1.4.0 ; sys_platform == 'win32'",
 ]
@@ -21,7 +21,7 @@ calypso = "calypso.cli:main"
 # uv sync builds the C++ backend by default. Set UV_NO_GROUP=fast to use the
 # Python implementations on systems without a compiler.
 fast = ["calypso-core"]
-dev = ["pytest>=8", "poethepoet>=0.49"]   # poe: the task runner, `uv run poe` lists the tasks
+dev = ["pytest>=8", "poethepoet>=0.49"]
 
 [tool.uv]
 default-groups = ["fast", "dev"]

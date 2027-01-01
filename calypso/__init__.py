@@ -7,4 +7,5 @@ A camera sees the board from the side. The result is flat, evenly lit and live.
     pipe = Pipeline(load("classroom"))
     result = pipe.process(frame)      # result.board_view is the clean board
 """
+
 __version__ = "0.1.0"

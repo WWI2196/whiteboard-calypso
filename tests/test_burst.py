@@ -1,4 +1,5 @@
 """Regressions for distant writing and partial covers in a fixed camera."""
+
 import cv2
 import numpy as np
 
@@ -26,7 +27,7 @@ def test_subpixel_drift_does_not_smear_faint_writing():
             avg = stack.float_mean()
     y, x = np.s_[155:177, 100:140]
     ox, oy = stack.origin
-    difference = avg[y.start-oy:y.stop-oy, x.start-ox:x.stop-ox, 0] - ref[y, x]
+    difference = avg[y.start - oy:y.stop - oy, x.start - ox:x.stop - ox, 0] - ref[y, x]
     assert np.mean(np.abs(difference)) < .38
 
 
@@ -62,9 +63,9 @@ def test_remaining_ink_keeps_pose_through_long_partial_cover(monkeypatch):
     pipe.tracker.hold_frames = 5
     q = np.float32([[90, 80], [430, 80], [430, 275], [90, 275]])
     frame = np.full((360, 800, 3), 182, np.uint8)
-    cv2.putText(frame, "North", (115, 141), 0, 1.1, (40,)*3, 3)
-    cv2.putText(frame, "South", (120, 236), 0, 1.1, (40,)*3, 3)
-    cv2.putText(frame, "809", (272, 192), 0, 2, (25,)*3, 5)
+    cv2.putText(frame, "North", (115, 141), 0, 1.1, (40,) * 3, 3)
+    cv2.putText(frame, "South", (120, 236), 0, 1.1, (40,) * 3, 3)
+    cv2.putText(frame, "809", (272, 192), 0, 2, (25,) * 3, 5)
     det = Detection(q, "edges", score=.9)
     monkeypatch.setattr(pipe.finder, "find", lambda f, prior: det)
     for i in range(8):
@@ -84,7 +85,7 @@ def test_remaining_ink_keeps_pose_through_long_partial_cover(monkeypatch):
 def test_burst_realigns_after_cover_without_reusing_old_pixels():
     q = np.float32([[20, 20], [329, 20], [329, 229], [20, 229]])
     a = np.full((250, 350, 3), 192, np.uint8)
-    cv2.putText(a, "Hello 809", (45, 90), 0, 1.6, (42,)*3, 3, cv2.LINE_AA)
+    cv2.putText(a, "Hello 809", (45, 90), 0, 1.6, (42,) * 3, 3, cv2.LINE_AA)
     stack = SensorStack(8, tol=1, rolling=True)
     stack.add(a, q)
     expected = stack.float_mean().copy()

@@ -16,6 +16,7 @@ flowchart LR
 Flow adapted from OpenCV's calibrate_camera_charuco.cpp sample (Apache-2.0). The DLT
 functions are a check on OpenCV, and work with calibration objects of known 3D shape.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,14 +29,15 @@ import numpy as np
 from .geometry import camera_matrix
 
 SQUARES = (7, 5)
-FIRST_ID = 10          # Reserve marker IDs 0–3 for the board corners
+FIRST_ID = 10  # Reserve marker IDs 0–3 for the board corners
 
 
 def charuco_board(square: float = 30.0, marker: float = 22.0) -> cv2.aruco.CharucoBoard:
     """The printed sheet: a chessboard with small markers in the white squares."""
     ids = np.arange(FIRST_ID, FIRST_ID + (SQUARES[0] * SQUARES[1]) // 2, dtype=np.int32)
-    return cv2.aruco.CharucoBoard(SQUARES, square, marker,
-                                  cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), ids)
+    return cv2.aruco.CharucoBoard(
+        SQUARES, square, marker, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), ids
+    )
 
 
 def make_charuco_sheet(dpi: int = 300, square_mm: float = 30.0) -> np.ndarray:
@@ -53,6 +55,7 @@ def make_charuco_sheet(dpi: int = 300, square_mm: float = 30.0) -> np.ndarray:
 @dataclass
 class Calibration:
     """What we know about one lens: the camera matrix K and the distortion."""
+
     K: np.ndarray
     dist: np.ndarray
     image_size: tuple[int, int]
@@ -78,7 +81,9 @@ class Calibration:
             return self
         sx, sy = size[0] / self.image_size[0], size[1] / self.image_size[1]
         if abs(sx - sy) > 0.01:
-            raise ValueError(f"calibrated at {self.image_size}, camera gives {size}: aspect differs")
+            raise ValueError(
+                f"calibrated at {self.image_size}, camera gives {size}: aspect differs"
+            )
         K = self.K.copy()
         K[0] *= sx
         K[1] *= sy
@@ -171,7 +176,9 @@ class BoardLens:
         if size != self.size:
             self.views, self.K, self.size = [], None, size
         q = np.asarray(corners, np.float64)
-        shape = (q - q.mean(axis=0)) / size[0]      # Translation alone gives little information about the lens
+        shape = (q - q.mean(axis=0)) / size[
+            0
+        ]  # Translation alone gives little information about the lens
         if any(np.abs(shape - s).max() < self.SHIFT / 2 for s, _ in self.views):
             return False
         self.views = [*self.views, (shape, q)][-12:]
@@ -223,11 +230,14 @@ class Undistorter:
         self.cal = cal.scaled_to(size)
         self.size = tuple(size)
         self.map1, self.map2 = cv2.initUndistortRectifyMap(
-            self.cal.K, self.cal.dist, None, self.cal.K, self.size, cv2.CV_16SC2)
+            self.cal.K, self.cal.dist, None, self.cal.K, self.size, cv2.CV_16SC2
+        )
 
     def __call__(self, frame: np.ndarray) -> np.ndarray:
         """Correct one picture with the prepared map."""
-        return cv2.remap(frame, self.map1, self.map2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        return cv2.remap(
+            frame, self.map1, self.map2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT
+        )
 
     def points(self, pts: np.ndarray) -> np.ndarray:
         """Raw-frame points (for example hand-marked corners) in undistorted pixels."""

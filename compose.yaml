@@ -2,6 +2,7 @@ services:
   calypso:
     build: .
     ports:
+      # Expose the browser camera preview only on the host computer.
       - "127.0.0.1:8000:8000"
     init: true
     read_only: true

@@ -16,6 +16,7 @@ flowchart LR
 `Pipeline.process(frame)` returns a `FrameResult` with every intermediate image, the
 status, and per-stage timings in milliseconds (shown live and logged by the test runner).
 """
+
 from __future__ import annotations
 
 import threading
@@ -58,74 +59,81 @@ from .registration import BoardReference, PushedBoard, writing_shift
 from .settings import Settings
 from .track import CameraMonitor, ShapeLock, Tracker, warp_board
 
-HELD = ("holding", "outlier", "occluded")   # Previous corners are retained without a confirmed current detection
-GHOST = 0.5                                 # Opacity of the presenter overlay
+# These states keep the previous corners until a new pose can be confirmed.
+HELD = ("holding", "outlier", "occluded")
+GHOST = 0.5  # Presenter overlay opacity
 CUT_TURN = {"left": "left", "right": "right", "top": "up", "bottom": "down"}
 
 
 @dataclass
 class FrameResult:
     """All we know after one camera picture. The camera window and the web viewer read it."""
-    status: str = "lost"   # lost | locked | tracking | holding | outlier | occluded | relocked | manual
-    camera: str = "ok"                   # ok | black | moved
+
+    # lost | locked | tracking | holding | outlier | occluded | relocked | manual
+    status: str = "lost"
+    camera: str = "ok"  # ok | black | moved
     detection: Detection | None = None
-    corners: np.ndarray | None = None    # smoothed corners used for the warp
-    method: str = "-"                    # aruco | edges | manual | - (held)
+    corners: np.ndarray | None = None  # Smoothed corners used for the warp
+    method: str = "-"  # aruco | edges | manual | - (held)
     board_raw: np.ndarray | None = None  # Rectified board before cleaning
     board_clean: np.ndarray | None = None
-    board_view: np.ndarray | None = None # Viewer output with the saved board and optional presenter outline
-    person: np.ndarray | None = None     # person mask at board size
+    board_view: np.ndarray | None = None  # Displayed board with optional presenter outline
+    person: np.ndarray | None = None  # Presenter mask at board resolution
     size: tuple[int, int] | None = None
     aspect_source: str = ""
     timings: dict = field(default_factory=dict)
     warnings: list = field(default_factory=list)
-    px_per_cm: float | None = None       # Board resolution in the source camera image
+    px_per_cm: float | None = None  # Source camera pixels per board centimetre
     quality: BoardQuality | None = None
-    notice: str | None = None            # One-time user notification
-    saved: str | None = None             # Type of history snapshot taken on this frame
-    pose: Pose | None = None             # viewing angle and distance
-    frame: np.ndarray | None = None      # Undistorted camera frame when calibration is available
+    notice: str | None = None  # One-time user notification
+    saved: str | None = None  # Type of history snapshot taken on this frame
+    pose: Pose | None = None  # Viewing angle and distance
+    frame: np.ndarray | None = None  # Undistorted camera frame when calibrated
 
 
 @dataclass
 class Cleaned:
     """One cleaned sample of the board, with the camera frame it was made from."""
+
     raw: np.ndarray
     corners: np.ndarray
-    started: float                       # time.monotonic()
+    started: float  # Monotonic time when cleaning started
     seconds: float
     segment_ms: float
     person: np.ndarray | None
-    objects: np.ndarray | None           # Objects in the foreground besides the presenter
-    shadow: np.ndarray | None = None     # Presenter shadow on the rectified board
-    move: np.ndarray | None = None       # 3×3 correction applied to the saved board before updating it
-    scan: np.ndarray | None = None       # Ink on the scan grid before stroke filtering
-    board: np.ndarray | None = None      # Ink at output board resolution for other cleaning styles
+    objects: np.ndarray | None  # Objects in the foreground besides the presenter
+    shadow: np.ndarray | None = None  # Presenter shadow on the rectified board
+    move: np.ndarray | None = None  # 3×3 transform applied to the saved board
+    scan: np.ndarray | None = None  # Scan-grid image before stroke filtering
+    board: np.ndarray | None = None  # Cleaned image at board resolution
 
 
 @dataclass
 class Outline:
     """Where the person is, seen in one camera picture."""
-    board: np.ndarray        # person mask at board size
-    tiles: np.ndarray        # Camera tiles covered by the presenter
+
+    board: np.ndarray  # Presenter mask at board resolution
+    tiles: np.ndarray  # Camera tiles covered by the presenter
     started: float
     seconds: float
-    person: np.ndarray | None = None   # Camera-space presenter mask at one-eighth resolution
-    matte: np.ndarray | None = None    # Soft presenter mask at output board resolution
-    raw: np.ndarray | None = None      # Rectified frame associated with the mask
-    shadow: np.ndarray | None = None   # Shadow mask excluded from the presenter mask
+    person: np.ndarray | None = None  # Camera-space mask at one-eighth resolution
+    matte: np.ndarray | None = None  # Soft presenter mask at output board resolution
+    raw: np.ndarray | None = None  # Rectified frame associated with the mask
+    shadow: np.ndarray | None = None  # Shadow mask excluded from the presenter mask
 
 
 class Pipeline:
     """The centre of the program. Every camera picture goes through `process`:
     find the board, keep it steady, straighten it, clean it, and keep what a person covers."""
-    LASTING = 16    # Consistent cleaned samples required before moving the saved board (about 2 s)
+
+    # About two seconds of consistent corrections before moving the saved board.
+    LASTING = 16
 
     def __init__(self, settings: Settings):
         """Make every part once. They are used again for each picture."""
         self.s = settings
         self.model = settings.board.model()
-        self.K = None                    # camera matrix from calibration, if any
+        self.K = None  # Camera matrix from calibration, when available
         self.calibration = None
         self.undistort = None
         if settings.camera.calibration:
@@ -133,10 +141,12 @@ class Pipeline:
             self.calibration = Calibration.load(settings.camera.calibration)
         self.lens = BoardLens(self.model.aspect if self.model else None)
         d, t, o = settings.detect, settings.track, settings.occlusion
-        self.finder = BoardFinder(d.method, self.model, d.far, d.min_area_frac, d.work_width,
-                                  d.edge_step, d.min_markers)
-        self.tracker = Tracker(t.jump_frac, t.confirm, t.alpha_still, t.alpha_move, t.hold_frames,
-                               t.fixed_camera)
+        self.finder = BoardFinder(
+            d.method, self.model, d.far, d.min_area_frac, d.work_width, d.edge_step, d.min_markers
+        )
+        self.tracker = Tracker(
+            t.jump_frac, t.confirm, t.alpha_still, t.alpha_move, t.hold_frames, t.fixed_camera
+        )
         self.monitor = CameraMonitor() if t.monitor else None
         self.shape = ShapeLock(settings.output.long_side, self.model, settings.board.aspect)
         self.cleaner = Cleaner(settings.clean.preset,
@@ -150,15 +160,17 @@ class Pipeline:
         self.segmenter = None
         self._person = None
         self._obstructed = False
-        self._worker = self._job = self._job_key = None    # Background cleaning task
-        self._mask_worker = self._mask_job = None          # Foreground segmentation runs more frequently than cleaning
-        self._mask_lock = threading.Lock()                 # Allow one in-flight segmentation request
-        self._mask: Outline | None = None                  # Most recent segmentation result
+        self._worker = self._job = self._job_key = None
+
+        # Run foreground segmentation independently so it can update more often than cleaning.
+        self._mask_worker = self._mask_job = None
+        self._mask_lock = threading.Lock()
+        self._mask: Outline | None = None
         self._soft_mask = self._ink = self._off = None
         self._view = SameView()
         self._pushed = PushedBoard()
-        self._held = ("lost", "-")                         # Status and detector from the previous search
-        self._changed = 0.                                 # Time of last image change
+        self._held = ("lost", "-")  # Status and detector from the previous search
+        self._changed = 0.          # Time of last image change
         if o.segmenter:
             from .person import PersonSegmenter  # optional extra (MediaPipe)
             self.segmenter = PersonSegmenter()
@@ -173,17 +185,17 @@ class Pipeline:
         self._unprotected_view = None
         self._last_pose = None
         self._still = StillPicture()
-        self._better = deque(maxlen=10)      # Candidate outline observed without a presenter in front
-        self._finds = deque(maxlen=60)       # Candidate outlines collected before the lock is confirmed
+        self._better = deque(maxlen=10)  # Candidate outline observed without a presenter in front
+        self._finds = deque(maxlen=60)  # Candidate outlines collected before the lock is confirmed
         self._voted = False
-        self._paper = None                   # Smoothed colour estimate of the bare board
-        self._proven = False                 # The current lock was confirmed with a clear view of the board
+        self._paper = None  # Smoothed colour estimate of the bare board
+        self._proven = False  # The current lock was confirmed with a clear view of the board
         self._searches = 0
         self._lock_id = -1
-        self._det: Detection | None = None      # last search result
-        self._steady = False                    # Previous frame tracked with no pending change
+        self._det: Detection | None = None  # Last search result
+        self._steady = False  # Previous frame tracked with no pending change
         self.backend = BACKEND
-        self.manual: np.ndarray | None = None   # corners set by hand; detection is skipped
+        self.manual: np.ndarray | None = None  # Manual corners override detection
         self._manual_n = 0
 
     def _lasting(self, shift, size, alone) -> bool:
@@ -245,7 +257,11 @@ class Pipeline:
 
     def _steady_outline(self, mask, now) -> np.ndarray:
         """Fill small holes (a white shirt looks like the board) and bridge brief dropouts."""
-        small = cv2.resize(np.uint8(mask) * 255, (mask.shape[1] // 4, mask.shape[0] // 4), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(
+            np.uint8(mask) * 255,
+            (mask.shape[1] // 4, mask.shape[0] // 4),
+            interpolation=cv2.INTER_AREA
+        )
         solid = np.uint8(small > 127)
         shapes, _ = cv2.findContours(1 - solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
         holes = [c for c in shapes if cv2.contourArea(c) < .01 * solid.size]
@@ -253,7 +269,7 @@ class Pipeline:
         value = np.float32(solid)
         old = self._soft_mask
         if old is not None and old[0].shape == value.shape and now - old[1] < .3:
-            value = np.maximum(value, .6 * old[0])    # Retain the previous outline through a single missed frame
+            value = np.maximum(value, .6 * old[0])  # Retain the previous outline through a single missed frame
         self._soft_mask = value, now
         value = cv2.GaussianBlur(value, (0, 0), 2)
         return cv2.resize(value, mask.shape[1::-1], interpolation=cv2.INTER_LINEAR) > .5
@@ -267,13 +283,15 @@ class Pipeline:
         if m is not None and time.monotonic() - m.started < 2 * m.seconds:
             return
         if self._mask_job is not None:
-            job, self._mask_job = self._mask_job, None     # Report each failed job once
+            job, self._mask_job = self._mask_job, None  # Report each failed job once
             job.result()
         if self._mask_worker is None:
             self._mask_worker = ThreadPoolExecutor(1, "outline")
         self._mask_job = self._mask_worker.submit(self._outline, frame, corners.copy(), size)
 
-    def _clean(self, frame, raw, stacked, mean, origin, corners, size, native, angle, occl) -> Cleaned:
+    def _clean(
+        self, frame, raw, stacked, mean, origin, corners, size, native, angle, occl
+    ) -> Cleaned:
         """The slow part of a sample. Runs on the worker thread when live, one at a time."""
         started, t = time.monotonic(), time.perf_counter()
         # Detect the presenter before ink enhancement to keep foreground out of the stroke mask.
@@ -309,17 +327,22 @@ class Pipeline:
             if occl and kept is not None and kept.shape == board.shape:
                 shift = writing_shift(board, kept, person)
             if self._lasting(shift, size, person is None or not person.any()):
-                move = np.linalg.inv(shift[0])          # Apply the refined outline to the saved board
+                move = np.linalg.inv(shift[0])  # Apply the refined outline to the saved board
                 self._ink = None
             elif shift is not None:
                 matrix = shift[0]
 
                 def lay(image, how=cv2.INTER_LINEAR):
                     """Move a picture so that its writing lies on the kept writing."""
-                    return cv2.warpPerspective(image, matrix, size, flags=how, borderMode=cv2.BORDER_REPLICATE)
+                    return cv2.warpPerspective(
+                        image, matrix, size, flags=how, borderMode=cv2.BORDER_REPLICATE
+                    )
+
                 board, raw = lay(board, cv2.INTER_CUBIC), lay(raw)
-                person, shadow, objects = (None if m is None else lay(np.uint8(m), cv2.INTER_NEAREST) > 0
-                                           for m in (person, shadow, objects))
+                person, shadow, objects = (
+                    None if m is None else lay(np.uint8(m), cv2.INTER_NEAREST) > 0
+                    for m in (person, shadow, objects)
+                )
             if native and move is None:
                 board = self._steady_ink(board, person)
         if self.cleaner.preset == "scan":
@@ -376,7 +399,7 @@ class Pipeline:
                     return agreed, True, False, True
             return prior, False, False, trusted
         self._better.clear()
-        if not self._proven and det.score >= .85:      # Allow weak candidates during occlusion
+        if not self._proven and det.score >= .85:  # Allow weak candidates during occlusion
             self._finds.append(det.corners)
             usual = usual_corners(self._finds)
             # A presenter can hide some corners. Displacement across all corners indicates camera movement.
@@ -468,7 +491,9 @@ class Pipeline:
         self.s.detect.far = far
         self.finder.set_far(far)
         # Far mode averages 4 frames before cleaning.
-        self.stack = FrameStack(max(self.s.clean.stack_frames, 4) if far else self.s.clean.stack_frames)
+        self.stack = FrameStack(
+            max(self.s.clean.stack_frames, 4) if far else self.s.clean.stack_frames
+        )
 
     def set_corners(self, corners) -> None:
         """Use these corners (frame pixels, any order) instead of detection, until
@@ -545,11 +570,16 @@ class Pipeline:
         if self.manual is not None:
             # Skip detection while manual corners are active.
             r.status, r.method, r.corners = "manual", "manual", self.manual.copy()
-            lock = ("manual", self._manual_n)       # A manual edit resets the shape and saved board
+            lock = ("manual", self._manual_n)  # A manual edit resets the shape and saved board
             tm["detect"] = 0.0
-        elif (now is None and self.tracker.corners is not None and self._still.age < (2 if self._steady else 9)
-              and self._held[0] in ("tracking", *HELD) and r.camera == "ok"
-              and self._view.same(frame, self.tracker.corners, self._person_tiles())):
+        elif (
+            now is None
+            and self.tracker.corners is not None
+            and self._still.age < (2 if self._steady else 9)
+            and self._held[0] in ("tracking", *HELD)
+            and r.camera == "ok"
+            and self._view.same(frame, self.tracker.corners, self._person_tiles())
+        ):
             # Reuse the tracked outline between searches. Search less frequently during occlusion
             # because detection is the most expensive stage.
             self._still.check(frame)
@@ -578,9 +608,14 @@ class Pipeline:
             if det and det.method == "edges" and self.tracker.fixed_camera:
                 found, relocated, obstructed = self.reference.check(frame, found, prior, det.score)
                 if found is not None and (prior is None or relocated):
-                    plausible, visible_ink = self.reference.inspect_surface(frame, found, strict=det.weak)
-                    if (not plausible or (det.second_look and not visible_ink)
-                            or (det.weak and det.score < 0.9 and not plain_surface(frame, found))):
+                    plausible, visible_ink = self.reference.inspect_surface(
+                        frame, found, strict=det.weak
+                    )
+                    if (
+                        not plausible
+                        or (det.second_look and not visible_ink)
+                        or (det.weak and det.score < 0.9 and not plain_surface(frame, found))
+                    ):
                         found = None
             elif det is None and self.tracker.fixed_camera and self.finder.method != "aruco":
                 score, visible = self.reference.evidence(frame, prior)
@@ -589,10 +624,17 @@ class Pipeline:
                     # Partial agreement protects the old pose only. Never
                     # sample a new scan through a largely covered board.
                     obstructed = score < self.reference.in_place
-            if (det is not None and det.method == "edges" and prior is not None and self.tracker.fixed_camera
-                    and not resized and max_corner_distance(det.corners, prior) > 3):
+            if (
+                det is not None
+                and det.method == "edges"
+                and prior is not None
+                and self.tracker.fixed_camera
+                and not resized
+                and max_corner_distance(det.corners, prior) > 3
+            ):
                 found, relocated, obstructed, trusted = self._keep_outline(
-                    frame, det, prior, found, relocated, obstructed, trusted)
+                    frame, det, prior, found, relocated, obstructed, trusted
+                )
             else:
                 self._better.clear()
                 if det is not None and prior is not None and (
@@ -607,7 +649,7 @@ class Pipeline:
                 self.reference.rival = 0
             if r.status in ("locked", "relocked"):
                 self._proven, self._voted = trusted and not self._voted, False
-                self._finds.clear()      # Clear candidates from the previous board position
+                self._finds.clear()  # Clear candidates from the previous board position
                 if det.method == "edges":
                     self.reference.align(det.corners, self.tracker.corners, weak=det.weak,
                                          cut=cut_side(det.corners, *frame.shape[1::-1]) is not None)
@@ -634,14 +676,22 @@ class Pipeline:
         # Continue updating through foreground occlusion when the board pose is verified.
         # Otherwise, display the last clear scan.
         covered = r.status in HELD and self.manual is None and self.tracker.fixed_camera
-        if (covered and self.s.occlusion.enabled and r.corners is not None and r.camera == "ok"
-                and self.stable.board is not None and lock == self._lock_id
-                and self._view.same(frame, r.corners, self._person_tiles())):
+        if (
+            covered
+            and self.s.occlusion.enabled
+            and r.corners is not None
+            and r.camera == "ok"
+            and self.stable.board is not None
+            and lock == self._lock_id
+            and self._view.same(frame, r.corners, self._person_tiles())
+        ):
             # Keep the current lock while a presenter covers an edge of a stationary board.
             r.status, held = "tracking", False
             self.tracker.keep()
         else:
-            held = covered or (r.camera == "black" and self.manual is None and self.tracker.fixed_camera)
+            held = covered or (
+                r.camera == "black" and self.manual is None and self.tracker.fixed_camera
+            )
         # Retain the last scan for display and export, even after stale corners are hidden.
         if r.corners is None or held:
             if r.corners is not None:
@@ -653,8 +703,13 @@ class Pipeline:
             if self.history is not None:
                 self.history.pause()
             last = self.stable.board if self.s.occlusion.enabled else self._unprotected_view
-            if (now is None and self.segmenter is not None and r.corners is not None
-                    and last is not None and r.camera == "ok"):
+            if (
+                now is None
+                and self.segmenter is not None
+                and r.corners is not None
+                and last is not None
+                and r.camera == "ok"
+            ):
                 # Use foreground location to verify that the board stayed in place and end the hold.
                 self._follow_person(frame, r.corners, last.shape[1::-1])
             if last is not None:
@@ -684,8 +739,9 @@ class Pipeline:
         if not new_lock and self.stable.board is not None and self.stable.board.shape[1::-1] != size:
             self.stable.resize(size)
         # Estimate board pose from the four corners.
-        r.pose = board_pose(r.corners, (w, h), self.K,
-                            (self.model.width, self.model.height) if self.model else None)
+        r.pose = board_pose(
+            r.corners, (w, h), self.K, (self.model.width, self.model.height) if self.model else None
+        )
         if not new_lock and self.tracker.fixed_camera and self._last_pose and r.pose:
             # The inferred focal length is sensitive to a pixel of corner noise.
             # Smooth the displayed angle only within this confirmed camera pose.
@@ -693,8 +749,15 @@ class Pipeline:
         cut = cut_side(r.corners, w, h)
         if cut:
             r.warnings.append(f"Board runs out of view: turn the camera {CUT_TURN[cut]}")
-        elif (self.s.camera.auto_calibrate and self.calibration is None and self._steady and not covered
-              and self._det is not None and not self._det.weak and self.lens.add(r.corners, (w, h))):
+        elif (
+            self.s.camera.auto_calibrate
+            and self.calibration is None
+            and self._steady
+            and not covered
+            and self._det is not None
+            and not self._det.weak
+            and self.lens.add(r.corners, (w, h))
+        ):
             self.K = self.shape.K = self.lens.K
             r.notice = f"Camera calibrated from the board: lens {self.lens_angle:.0f} degrees wide"
         self._last_pose = r.pose
@@ -738,7 +801,7 @@ class Pipeline:
         key = (lock, size, self.cleaner.preset)
         done = None
         if self._job is not None and (self._job.done() or not background or self._job_key != key):
-            job, self._job = self._job, None               # Report each failed job once
+            job, self._job = self._job, None  # Report each failed job once
             finished = job.result()
             if background and self._job_key == key:
                 done = finished
@@ -814,14 +877,20 @@ class Pipeline:
             r.person = self._person
             # Composite the optional presenter outline over the saved board.
             m, matte = self._mask, None
-            if (live and m is not None and m.board.shape == r.board_raw.shape[:2]
-                    and time.monotonic() - m.started < 1):
+            if (
+                live
+                and m is not None
+                and m.board.shape == r.board_raw.shape[:2]
+                and time.monotonic() - m.started < 1
+            ):
                 # Use the latest mask and exclude regions identified as moving shadows.
                 r.person = m.board if m.board.any() else None
                 matte = m.matte
             if self.s.occlusion.ghost and matte is not None:
                 paper = self.cleaner.paper
-                view = person_overlay(view, m.raw, matte, (200, 200, 200) if paper is None else paper, GHOST)
+                view = person_overlay(
+                    view, m.raw, matte, (200, 200, 200) if paper is None else paper, GHOST
+                )
             elif self.s.occlusion.ghost:
                 view = ghost_overlay(view, r.board_raw, r.person, strength=GHOST, outline=None,
                                      ink_on_top=self.cleaner.preset != "dark")
@@ -832,8 +901,9 @@ class Pipeline:
         if self.history is not None and occl and self.stable.board is not None:
             # Use the presenter-free image when measuring ink for history.
             self.history.dark = self.cleaner.preset == "dark"
-            r.saved = self.history.update(self.stable.board, now, epoch=self.stable.resets,
-                                          obstructed=self._obstructed)
+            r.saved = self.history.update(
+                self.stable.board, now, epoch=self.stable.resets, obstructed=self._obstructed
+            )
         t5 = time.perf_counter()
         tm["occlusion"] = (t5 - t4) * 1000
         tm["total"] = (t5 - t0) * 1000
@@ -845,8 +915,10 @@ class Pipeline:
             bottom = np.linalg.norm(c[2] - c[3])
             r.px_per_cm = float(min(top, bottom) / self.model.width)
             if r.px_per_cm < 2.0:
-                r.warnings.append(f"board is small in the image ({r.px_per_cm:.1f} px/cm): "
-                                  "handwriting may be unreadable; move closer or zoom in")
+                r.warnings.append(
+                    f"board is small in the image ({r.px_per_cm:.1f} px/cm): "
+                    "handwriting may be unreadable; move closer or zoom in"
+                )
         r.quality = self.cleaner.quality
         if r.quality and r.quality.hint != "Board in view":
             r.warnings.append(r.quality.hint)
@@ -876,7 +948,11 @@ def usual_corners(finds, need=12) -> np.ndarray | None:
 def ends_there(frame: np.ndarray, corners: np.ndarray) -> bool:
     """Is at least half of every side still a straight edge, lighter inside than outside?"""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    return bool(kernels.side_support(gray, np.float32(corners), max(3., .004 * gray.shape[1]), 12., 48).min() >= .5)
+    return bool(
+        kernels.side_support(
+            gray, np.float32(corners), max(3., .004 * gray.shape[1]), 12., 48
+        ).min() >= .5
+    )
 
 
 class SameView:
@@ -889,14 +965,16 @@ class SameView:
     def __init__(self):
         """No picture to compare with yet."""
         self.reference = None
-        self.changed = 0.          # Fraction of written tiles that differ from the reference
-        self.room = False          # Whether the surrounding room still matches the reference
+        self.changed = 0.  # Fraction of written tiles that differ from the reference
+        self.room = False  # Whether the surrounding room still matches the reference
 
     def _blocks(self, frame):
         """Cut the picture into tiles of 24 pixels and keep only the fine detail of each."""
         n = self.TILE
         h, w = frame.shape[:2]
-        gray = cv2.cvtColor(shrink(frame, (self.WIDTH, max(n, round(self.WIDTH * h / w)))), cv2.COLOR_BGR2GRAY)
+        gray = cv2.cvtColor(
+            shrink(frame, (self.WIDTH, max(n, round(self.WIDTH * h / w)))), cv2.COLOR_BGR2GRAY
+        )
         # Use fine detail to distinguish small displacements.
         fine = np.float32(gray)
         fine -= cv2.GaussianBlur(fine, (0, 0), 2)
@@ -945,7 +1023,7 @@ class SameView:
         before, detail, (h, w) = self.reference
         after, now, _ = self._blocks(frame)
         match = (before * after).mean(axis=2) > .9 * np.maximum(detail * now, 1e-6)
-        look = detail > 2                         # Blank tiles carry little evidence of alignment
+        look = detail > 2  # Blank tiles carry little evidence of alignment
         # In one recorded clip, agreement was at least 0.47 under occlusion and at most 0.22 after a 4 px shift.
         need = .35
         if person is not None and person.shape == look.shape:
@@ -966,8 +1044,11 @@ class SameView:
             return False
         # Faint ink may provide too little signal for registration. Where presenter location is known,
         # use unoccluded frame edges as evidence of pose.
-        in_place = (self._frame_in_place(corners * (self.WIDTH / w / self.TILE), look, match)
-                    if steady and person is not None else None)
+        in_place = (
+            self._frame_in_place(corners * (self.WIDTH / w / self.TILE), look, match)
+            if steady and person is not None
+            else None
+        )
         if in_place is False:
             return False
         if in_place is None and inside.sum() >= 4 and match[inside].mean() < (.32 if steady else need):
@@ -995,15 +1076,18 @@ class StillPicture:
         """No picture to compare with yet."""
         self.reference = self.current = None
         self.age = 0
-        self.quiet = False            # Previous stability check found no change
+        self.quiet = False  # Previous stability check found no change
 
     def check(self, frame) -> bool:
         """True if the picture looks the same as at the last search, so a new search is not needed."""
         h, w = frame.shape[:2]
         self.current = cv2.resize(frame, (w // 8, h // 8), interpolation=cv2.INTER_AREA)
         self.age += 1
-        self.quiet = (self.reference is not None and self.reference.shape == self.current.shape
-                      and cv2.norm(self.reference, self.current, cv2.NORM_INF) <= self.LEVELS)
+        self.quiet = (
+            self.reference is not None
+            and self.reference.shape == self.current.shape
+            and cv2.norm(self.reference, self.current, cv2.NORM_INF) <= self.LEVELS
+        )
         return self.quiet and self.age <= self.FRAMES
 
     def searched(self) -> None:
@@ -1015,7 +1099,7 @@ def _blank_edge(board: np.ndarray, frac: float = 0.01) -> np.ndarray:
     """Paint the outer 1% in the board's own colour. Corners a pixel or two outside the
     board let in a strip of wall, which cleaning draws as a coloured line round the edge."""
     m = max(2, round(frac * max(board.shape[:2])))
-    out = board.copy()            # Some cleaning modes return the input array
+    out = board.copy()  # Some cleaning modes return the input array
     paper = np.median(out[m::16, m::16], axis=(0, 1))
     out[:m], out[-m:], out[:, :m], out[:, -m:] = paper, paper, paper, paper
     return out

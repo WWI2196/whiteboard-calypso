@@ -1,4 +1,5 @@
 """Web viewer server: starts, serves JPEGs with timing headers, long-polls, stops cleanly."""
+
 import json
 import re
 import shutil
@@ -72,12 +73,12 @@ def test_long_poll_waits_for_a_newer_frame(srv):
     th = threading.Thread(target=viewer)
     th.start()
     time.sleep(0.1)
-    assert "seq" not in result                 # Request remains pending until a frame newer than 1 is available
+    assert "seq" not in result  # Request remains pending until a frame newer than 1 is available
     t_pub = time.monotonic()
     srv.publish(board(220))
     th.join(5)
     assert result["seq"] == 2
-    assert result["t"] - t_pub < 0.1           # The next frame completes the pending request
+    assert result["t"] - t_pub < 0.1  # The next frame completes the pending request
 
 
 def test_long_poll_times_out_with_no_content(srv):
@@ -93,7 +94,7 @@ def test_page_time_state_and_404(srv):
     srv.publish(board(), status="locked")
     assert json.loads(get(srv, "/state.json").read())["status"] == "locked"
     with pytest.raises(urllib.error.HTTPError) as e:
-        get(srv, "/history.json")              # no history attached
+        get(srv, "/history.json")  # no history attached
     assert e.value.code == 404
 
 
@@ -113,7 +114,7 @@ def test_stop_is_clean_and_frees_the_port():
     t = time.monotonic()
     s.stop()
     assert time.monotonic() - t < 3
-    with socket.socket() as sock:              # port is free again
+    with socket.socket() as sock:  # port is free again
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
 
@@ -172,7 +173,9 @@ def test_viewer_script_parses(tmp_path):
         pytest.skip("needs Node.js")
     page = (Path(serve.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
     script = tmp_path / "page.js"
-    script.write_text("\n".join(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)), encoding="utf-8")
+    script.write_text(
+        "\n".join(re.findall(r"<script[^>]*>(.*?)</script>", page, re.S)), encoding="utf-8"
+    )
     done = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
@@ -180,17 +183,21 @@ def test_viewer_script_parses(tmp_path):
 def test_camera_picture_is_sent_only_to_this_computer(srv):
     def ask(host):
         url = f"http://127.0.0.1:{srv.port}/camera.jpg"
-        return urllib.request.urlopen(urllib.request.Request(url, headers={"Host": host}), timeout=3)
+        return urllib.request.urlopen(
+            urllib.request.Request(url, headers={"Host": host}), timeout=3
+        )
 
     room = np.full((720, 1280, 3), 90, np.uint8)
     srv.publish(board(), camera=room)
     with ask("localhost") as r:
-        assert r.status == 204                       # The server keeps a preview only after a viewer requests it
-    srv.publish(board(), camera=room, corners=np.float32([[320, 180], [960, 180], [960, 540], [320, 540]]))
+        assert r.status == 204  # The server keeps a preview only after a viewer requests it
+    srv.publish(
+        board(), camera=room, corners=np.float32([[320, 180], [960, 180], [960, 540], [320, 540]])
+    )
     with ask("localhost") as r:
         img = cv2.imdecode(np.frombuffer(r.read(), np.uint8), 1)
     assert img.shape == (540, 960, 3) and abs(int(img[300, 480].mean()) - 90) < 3
-    assert img[135, 480, 1] > 150 and img[135, 240].min() > 200         # Detected edge and corner handle
+    assert img[135, 480, 1] > 150 and img[135, 240].min() > 200  # Detected edge and corner handle
     with pytest.raises(urllib.error.HTTPError) as refused:
         ask("board.example.com")
     assert refused.value.code == 403
@@ -201,21 +208,24 @@ def test_simulated_head_watches_the_board_and_moves_gently(tmp_path):
     if node is None:
         pytest.skip("needs Node.js")
     page = (Path(serve.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
-    head = page[page.index("function makeHead("):page.index("let film = null;")]
+    head = page[page.index("function makeHead(") : page.index("let film = null;")]
     script = tmp_path / "head.js"
-    script.write_text("""
+    script.write_text(
+        """
         let seed = 7; const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
         const shown = {width: 1600, height: 1200};
-        """ + head + """
+        """
+        + head
+        + """
         const step = makeHead(() => [.3, .4], random), poses = [];
         for (let i = 0; i < 30 * 180; i++) { const h = step(i * 1000 / 30, 1.5); poses.push([h.yaw, h.pitch, h.at[2]]); }
         console.log(JSON.stringify(poses));""", encoding="utf-8")
     done = subprocess.run([node, str(script)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     yaw, pitch, z = np.array(json.loads(done.stdout)).T
-    assert .7 < (np.abs(yaw) < .24).mean() < .99          # Facing roughly towards the board, with occasional side glances
-    assert np.abs(yaw).max() < .5                         # Keep the board visible throughout the motion
-    assert np.abs(np.diff(yaw)).max() * 30 < 2.0          # Limit angular velocity in radians per second
+    assert .7 < (np.abs(yaw) < .24).mean() < .99  # Facing roughly towards the board, with occasional side glances
+    assert np.abs(yaw).max() < .5  # Keep the board visible throughout the motion
+    assert np.abs(np.diff(yaw)).max() * 30 < 2.0  # Limit angular velocity in radians per second
     assert np.abs(pitch).max() < .4 and -.75 < z.min() and z.max() < .1
 
 
@@ -239,7 +249,7 @@ def test_smaller_pictures_for_a_slow_connection(srv):
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_page_chooses_the_picture_size_from_the_connection():
     page = (Path(serve.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
-    code = page[page.index("const SHARE"):page.index("async function pollFrames")]
+    code = page[page.index("const SHARE") : page.index("async function pollFrames")]
     # Simulate consecutive link speeds over 40 frames each. Verify prompt recovery from a stall.
     code += """
     const sizes = [];
@@ -272,11 +282,11 @@ def test_vr_pointer_ends_where_the_trigger_acts():
     console.log(JSON.stringify({dots: drawn.map(h => h.dot), to: drawn[0].to, done, crop, mirrored: drawn[0].grip[0],
       reach: Math.max(...drawn[0].parts.flat(2).map(Math.abs))}));"""
     out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
-    assert out["dots"] == [True, True, False, False]              # Aim at the board, toolbar, surrounding room and behind the viewer
+    assert out["dots"] == [True, True, False, False]  # Aim at the board, toolbar, surrounding room and behind the viewer
     assert out["to"] == pytest.approx([.4, .2, -1.5])
-    assert out["done"] == [3]                                     # The toolbar centre selects the fourth room
-    assert out["crop"] == pytest.approx([.55, .1, .4])            # Zoom around the controller hit point
-    assert out["mirrored"] == -1 and out["reach"] < .15           # Render a left hand at life size
+    assert out["done"] == [3]  # The toolbar centre selects the fourth room
+    assert out["crop"] == pytest.approx([.55, .1, .4])  # Zoom around the controller hit point
+    assert out["mirrored"] == -1 and out["reach"] < .15  # Render a left hand at life size
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl to make a certificate")

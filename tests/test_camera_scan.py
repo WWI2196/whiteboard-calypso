@@ -1,4 +1,5 @@
 """Small, distant surfaces with mixed marker and ballpoint strokes."""
+
 import cv2
 import numpy as np
 import pytest
@@ -21,9 +22,9 @@ def test_marker_and_fine_pen_on_the_same_sheet(width, height):
     blurred = cv2.GaussianBlur(paper, (0, 0), 0.85)
     x, y = width // 3, height // 3
     f = np.full((height, width, 3), 116, np.uint8)
-    f[y:y+h, x:x+w] = np.uint8(blurred)
+    f[y:y + h, x:x + w] = np.uint8(blurred)
     p = Pipeline(load("no-markers"))
-    p.set_corners([[x, y], [x+w-1, y], [x+w-1, y+h-1], [x, y+h-1]])
+    p.set_corners([[x, y], [x + w - 1, y], [x + w - 1, y + h - 1], [x, y + h - 1]])
     r = p.process(f, now=0)
     gray = cv2.cvtColor(r.board_view, cv2.COLOR_BGR2GRAY)
     resize = lambda a: cv2.resize(a, r.size, interpolation=cv2.INTER_LINEAR)
@@ -108,7 +109,7 @@ def test_another_rectangle_cannot_override_visible_writing(monkeypatch):
     false = np.float32([[30, 120], [450, 140], [460, 980], [25, 930]])
     monkeypatch.setattr(p.finder, 'find', lambda frame, prior: Detection(false, 'edges', score=.95))
     for k in range(8):
-        r = p.process(blank, (k+5) / 30)
+        r = p.process(blank, (k + 5) / 30)
     assert corner_error(r.corners, QUAD_30) < 3
 
 

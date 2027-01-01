@@ -1,4 +1,5 @@
 """Recording from the camera window."""
+
 import time
 
 import cv2
@@ -13,15 +14,15 @@ def test_a_recording_has_both_pictures_and_plays_at_the_right_speed(tmp_path):
     camera, board = np.full((1080, 1920, 3), (200, 60, 60), np.uint8), np.full((1000, 1600, 3), 250, np.uint8)
     rec = Recorder(tmp_path / "new folder")
     t0 = time.monotonic()
-    while time.monotonic() - t0 < 1.5:          # Simulate capture at 10 fps
+    while time.monotonic() - t0 < 1.5:  # Simulate capture at 10 fps
         rec.add(camera, None, board)
         time.sleep(.1)
     path = rec.stop()
     cap = cv2.VideoCapture(str(path))
     ok, first = cap.read()
     assert ok and first.shape == (PANEL[1], 2 * PANEL[0], 3)
-    assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25      # the camera
-    assert first[360, 640 + PANEL[0]].min() > 235                            # the board
+    assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25  # Check the colour of the camera panel
+    assert first[360, 640 + PANEL[0]].min() > 235  # Check the brightness of the board panel
     assert 1.1 < cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS) < 2.2
 
 

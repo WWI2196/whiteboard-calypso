@@ -1,4 +1,5 @@
 """A live run goes on after an error, and says plainly why it cannot start."""
+
 import json
 import socket
 import threading
@@ -15,6 +16,7 @@ from calypso.pipeline import Pipeline
 
 class Camera:
     """A live source: a new picture on every read, then Ctrl-C."""
+
     is_live, fps = True, 30.
 
     def __init__(self, pictures):
@@ -47,7 +49,7 @@ def test_one_failed_picture_does_not_end_a_live_run(camera, monkeypatch, capsys)
         return process(self, frame, now=now)
 
     monkeypatch.setattr(Pipeline, "process", sometimes)
-    assert cli.main(["--headless", "--no-segmenter"]) == 130      # Ctrl-C ends the session
+    assert cli.main(["--headless", "--no-segmenter"]) == 130  # Ctrl-C ends the session
     assert len(calls) == 5 and camera.released
     assert "odd picture" in capsys.readouterr().err
 
@@ -90,7 +92,7 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
 
     class Live(Camera):
         def __init__(self, spec):
-            super().__init__(10 ** 6)
+            super().__init__(10**6)
             self.spec = spec
             opened.append(self)
 
@@ -134,5 +136,5 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
     monkeypatch.setattr(capture, "open_source", open_camera)
     monkeypatch.setattr(cli, "start_server", start_and_choose)
     cli.main(["--headless", "--no-segmenter", "--serve", "--host", "127.0.0.1", "--port", "0", "--source", "1"])
-    assert answers == [1, 403, 2, 2, 2]          # Reject cross-origin selection and retain the old camera when the replacement fails
+    assert answers == [1, 403, 2, 2, 2]  # Reject cross-origin selection and retain the old camera when the replacement fails
     assert [c.spec for c in opened] == [1, 2] and all(c.released for c in opened)

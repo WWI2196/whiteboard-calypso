@@ -4,6 +4,7 @@ A thread of its own puts the two together and writes them, so the live picture d
 for the disk. The file runs at a steady rate by the clock: a slow moment repeats a picture
 instead of making the video play too fast.
 """
+
 from __future__ import annotations
 
 import os
@@ -46,10 +47,12 @@ def _panel(img: np.ndarray, paper: int) -> np.ndarray:
     """Fit a picture into one half of the video."""
     w, h = PANEL
     k = min(w / img.shape[1], h / img.shape[0])
-    small = cv2.resize(img, (round(img.shape[1] * k), round(img.shape[0] * k)), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(
+        img, (round(img.shape[1] * k), round(img.shape[0] * k)), interpolation=cv2.INTER_AREA
+    )
     out = np.full((h, w, 3), paper, np.uint8)
     y, x = (h - small.shape[0]) // 2, (w - small.shape[1]) // 2
-    out[y:y + small.shape[0], x:x + small.shape[1]] = small
+    out[y : y + small.shape[0], x : x + small.shape[1]] = small
     return out
 
 
@@ -67,7 +70,7 @@ def side_by_side(camera: np.ndarray, corners, board: np.ndarray | None) -> np.nd
 class Recorder:
     """Records the camera window as a video, in its own thread so that the live view stays fast."""
 
-    def __init__(self, folder: Path, fps: float = 20.):      # about 150 MB a minute on Windows
+    def __init__(self, folder: Path, fps: float = 20.):  # about 150 MB a minute on Windows
         """The file name is the date and time."""
         self.path = Path(folder) / f"Calypso-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
         self.fps, self.error, self.frames = fps, None, 0
@@ -83,7 +86,7 @@ class Recorder:
 
     def add(self, camera: np.ndarray, corners, board: np.ndarray | None) -> None:
         """The newest picture. Returns at once."""
-        self._first = self._first or time.monotonic()       # Allow time for encoder startup
+        self._first = self._first or time.monotonic()  # Allow time for encoder startup
         self._latest = camera, None if corners is None else np.array(corners), board
 
     def stop(self) -> Path | None:

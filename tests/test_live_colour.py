@@ -1,4 +1,5 @@
 """Shape, colour and live markerless updates for the headset preset."""
+
 import cv2
 import numpy as np
 import pytest
@@ -50,14 +51,14 @@ def test_vr_finds_board_and_updates_after_a_crossing(yaw):
     q = camera_corners(yaw, pitch_deg=4, distance_cm=205, size=size, f=700)
     clear = render(q, size=size, markers=False, noise=1, glare=True).frame
     for i in range(10):
-        r = pipe.process(clear, now=i/10)
+        r = pipe.process(clear, now=i / 10)
     assert corner_error(r.corners, q) < 3
     before = r.board_view.copy()
     assert np.median(before) > 245 and np.ptp(before, axis=2).max() > 100
     for i, x in enumerate(range(250, 730, 20)):
         f = clear.copy()
         cv2.ellipse(f, (x, 360), (65, 235), 0, 0, 360, (55, 62, 68), -1)
-        r = pipe.process(f, now=1+i/10)
+        r = pipe.process(f, now=1 + i / 10)
         assert corner_error(r.corners, q) < 3
         assert cv2.absdiff(before, r.board_view).mean() < 3
     # A real change must reach the viewer after the foreground clears.
@@ -65,7 +66,7 @@ def test_vr_finds_board_and_updates_after_a_crossing(yaw):
     centre = tuple(np.int32(q.mean(axis=0) + [0, 80]))
     cv2.circle(changed, centre, 10, (12, 24, 178), -1)
     for i in range(42):
-        r = pipe.process(changed, now=4+i/10)
+        r = pipe.process(changed, now=4 + i / 10)
     assert pipe.tracker.locks == 1
     b, g, red = cv2.split(r.board_view)
     assert np.count_nonzero((red > 130) & (g < 85) & (b < 85)) > 150
@@ -80,17 +81,17 @@ def test_low_contrast_foreground_cannot_leave_colour_on_board():
     white = np.full_like(board, 255)
     stable = StableBoard()
     for i in range(10):
-        stable.update(white, board, now=i/8)
+        stable.update(white, board, now=i / 8)
     for i in range(40):
-        x = min(420, 138 + i*24)
+        x = min(420, 138 + i * 24)
         raw, cleaned = board.copy(), white.copy()
         for image, shirt, head in [(raw, (58, 59, 55), (95, 120, 145)),
                                    (cleaned, (40, 40, 40), (0, 140, 246))]:
-            cv2.rectangle(image, (x-85, 190), (x+85, 399), shirt, -1)
+            cv2.rectangle(image, (x - 85, 190), (x + 85, 399), shirt, -1)
             cv2.circle(image, (x, 135), 72, head, -1)
         # A separate coloured stroke should still appear while they stand there.
         raw[80:85, 35:135] = (200, 55, 45)
         cleaned[80:85, 35:135] = (255, 0, 0)
-        kept = stable.update(cleaned, raw, now=(i+10)/8)
+        kept = stable.update(cleaned, raw, now=(i + 10) / 8)
         assert np.all(kept[:, 140:] == 255)
     assert np.array_equal(kept[82, 76], [255, 0, 0])

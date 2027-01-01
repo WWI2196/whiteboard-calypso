@@ -14,6 +14,7 @@ Example calypso.toml:
     [clean]
     preset = "dark"
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -27,10 +28,12 @@ from .geometry import BoardModel
 @dataclass
 class BoardSettings:
     """The real board, if somebody measured it."""
-    size_cm: str | None = None     # Measured dimensions, for example 120x90, enable fixed aspect and two-marker tracking
-    marker_cm: float = 6.0         # printed marker side
-    margin_cm: float = 2.0         # Inset from the board edges
-    aspect: float | None = None    # Fixed width-to-height ratio
+
+    # Measured width and height, such as 120x90, enable tracking with two markers.
+    size_cm: str | None = None
+    marker_cm: float = 6.0  # Side length of a printed marker
+    margin_cm: float = 2.0  # Inset from the board edges
+    aspect: float | None = None  # Fixed width-to-height ratio
 
     def model(self) -> BoardModel | None:
         """The measured board, or None."""
@@ -40,86 +43,95 @@ class BoardSettings:
 @dataclass
 class DetectSettings:
     """Finding the board."""
-    method: str = "auto"           # auto (markers, else edges) | aruco | edges
-    far: bool = False              # far camera mode: tiny boards and markers
-    min_area_frac: float = 0.03    # smallest board, as a fraction of the frame (normal mode)
-    work_width: int = 640          # edge search resolution
-    edge_step: float = 12.0        # Minimum luminance step across a board edge
-    min_markers: int = 2           # with a measured board, markers needed
+
+    method: str = "auto"  # auto (markers, else edges) | aruco | edges
+    far: bool = False  # Search for distant boards and smaller markers
+    min_area_frac: float = 0.03  # Minimum board area as a fraction of the frame
+    work_width: int = 640  # Edge search width in pixels
+    edge_step: float = 12.0  # Minimum luminance step across a board edge
+    min_markers: int = 2  # Minimum visible markers with a measured board
 
 
 @dataclass
 class TrackSettings:
     """Keeping the corners steady (see Tracker in track.py)."""
+
     jump_frac: float = 0.04
     confirm: int = 5
     alpha_still: float = 0.15
     alpha_move: float = 0.6
     hold_frames: int = 150
-    monitor: bool = True           # watch for a covered or bumped camera
-    fixed_camera: bool = True      # On a fixed camera, treat a shrinking board outline as occlusion
+    monitor: bool = True  # Detect a covered or moved camera
+    fixed_camera: bool = True  # On a fixed camera, treat a shrinking board outline as occlusion
 
 
 @dataclass
 class OcclusionSettings:
     """The person in front of the board."""
-    enabled: bool = True           # Preserve saved writing behind foreground objects
-    ghost: bool = True             # Show a translucent presenter outline over the board
+
+    enabled: bool = True  # Preserve saved writing behind foreground objects
+    ghost: bool = True  # Show a translucent presenter outline over the board
     still_seconds: float = 1.0
     object_seconds: float = 3.0
-    segmenter: bool = False        # also use MediaPipe person segmentation (extra install)
+    segmenter: bool = False  # Enable the optional MediaPipe model
 
 
 @dataclass
 class CleanSettings:
     """The look of the clean board."""
-    preset: str = "natural"        # natural | scan | colour | mono | dark | divide | blackhat | adaptive | raw
+
+    preset: str = "natural"  # natural | scan | colour | mono | dark | divide | blackhat | adaptive | raw
     glare_ratio: float = 1.12
     sat_weight: float = 0.7
-    stack_frames: int = 1          # average this many still frames before cleaning (far: 4)
-    deblur: bool = True            # Average eight frames and deblur when the board is below half the output size
+    stack_frames: int = 1  # Frame averaging before cleaning, four samples in far mode
+    deblur: bool = True  # Deblur boards captured below half the output size
 
 
 @dataclass
 class OutputSettings:
     """Size of the flat board picture, and where captures are saved."""
-    long_side: int = 1600          # rectified board size along its long side, px
+
+    long_side: int = 1600  # Long side of the rectified board in pixels
     snapshots: str = "captures"
 
 
 @dataclass
 class HistorySettings:
     """Saved boards."""
-    enabled: bool = True           # keep saved board states (rewind, pre-erase, PDF)
-    every_seconds: float = 30.0    # periodic snapshot, if the board changed
-    erase_fraction: float = 0.5    # Regional ink loss that triggers an erase event
-    max_items: int = 300           # Maximum number of snapshots, at about 0.3 MB each
+
+    enabled: bool = True  # Keep snapshots for rewind and PDF export
+    every_seconds: float = 30.0  # Interval between snapshots when the board changes
+    erase_fraction: float = 0.5  # Regional ink loss that triggers an erase event
+    max_items: int = 300  # Maximum number of snapshots, at about 0.3 MB each
 
 
 @dataclass
 class ServeSettings:
     """The web viewer."""
-    enabled: bool = False          # web viewer for phones and the headset (--serve)
-    host: str = "0.0.0.0"          # 0.0.0.0 = reachable from the local network
+
+    enabled: bool = False  # Enable the web viewer (`--serve`)
+    host: str = "0.0.0.0"  # Listen on all network interfaces
     port: int = 8000
-    quality: int = 93              # JPEG quality sent to viewers
-    certfile: str | None = None    # HTTPS (needed for WebXR on a LAN address)
+    quality: int = 93  # JPEG quality for the web viewer
+    certfile: str | None = None  # HTTPS certificate used for network WebXR
     keyfile: str | None = None
 
 
 @dataclass
 class CameraSettings:
     """Which camera, which size, and its calibration."""
+
     source: str = "0"
     width: int = 1920
     height: int = 1080
-    calibration: str | None = None   # Calibration JSON supplies camera intrinsics and lens distortion
-    auto_calibrate: bool = True      # Estimate focal length from changes in the board pose when calibration is unavailable
+    calibration: str | None = None  # Calibration JSON supplies camera intrinsics and lens distortion
+    auto_calibrate: bool = True  # Estimate focal length from changes in the board pose when calibration is unavailable
 
 
 @dataclass
 class Settings:
     """All settings together."""
+
     camera: CameraSettings = field(default_factory=CameraSettings)
     board: BoardSettings = field(default_factory=BoardSettings)
     detect: DetectSettings = field(default_factory=DetectSettings)
@@ -145,7 +157,9 @@ class Settings:
                "occlusion times must be positive")
         _check(1 <= self.clean.stack_frames <= 16, "clean.stack_frames must be in 1..16")
         _check(self.history.every_seconds > 0, "history.every_seconds must be positive")
-        _check(0.05 <= self.history.erase_fraction <= 1, "history.erase_fraction must be in 0.05..1")
+        _check(
+            0.05 <= self.history.erase_fraction <= 1, "history.erase_fraction must be in 0.05..1"
+        )
         _check(self.history.max_items >= 2, "history.max_items must be at least 2")
         _check(0 <= self.serve.port <= 65535, "serve.port must be in 0..65535")
         _check(10 <= self.serve.quality <= 100, "serve.quality must be in 10..100")
@@ -185,8 +199,7 @@ PRESETS: dict[str, dict] = {
               "occlusion": {"enabled": False, "ghost": False}},
     # Share the camera's colour enhancement with the headset by default.
     # A dark background remains available through --clean dark.
-    "vr": {"detect": {"method": "edges"},
-           "occlusion": {"ghost": False}},
+    "vr": {"detect": {"method": "edges"}, "occlusion": {"ghost": False}},
 }
 
 

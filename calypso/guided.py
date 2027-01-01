@@ -1,4 +1,5 @@
 """Desktop camera setup. Reuses Calypso's OpenCV ChArUco collector and lens model."""
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import lru_cache
@@ -44,10 +45,11 @@ def example(index):
     v = v * 210 / 297
     a, b = np.deg2rad([yaw, pitch])
     k = s * 960 / (1 + s * (v * np.sin(b) - u * np.sin(a)))
-    dst = np.float32([x * 960 + k*u*np.cos(a), y * 540 + k*v*np.cos(b)]).T.copy()
+    dst = np.float32([x * 960 + k * u * np.cos(a), y * 540 + k * v * np.cos(b)]).T.copy()
     src = np.float32([[0, 0], [1188, 0], [1188, 840], [0, 840]])
-    projected = cv2.warpPerspective(page, cv2.getPerspectiveTransform(src, dst),
-                                    (960, 540), borderValue=222)
+    projected = cv2.warpPerspective(
+        page, cv2.getPerspectiveTransform(src, dst), (960, 540), borderValue=222
+    )
     return cv2.cvtColor(projected, cv2.COLOR_GRAY2BGR)
 
 
@@ -60,11 +62,18 @@ def profile_dir(source, size):
 
 def valid(cal, size):
     """Is this calibration complete, and made for this picture size?"""
-    return (cal.image_size == size and cal.K.shape == (3, 3)
-            and np.isfinite(cal.K).all() and np.all(cal.K.diagonal() > 0)
-            and np.allclose(cal.K[2], (0, 0, 1)) and cal.views >= 4
-            and cal.dist.size in (4, 5, 8, 12, 14) and np.isfinite(cal.dist).all()
-            and np.isfinite(cal.rms) and cal.rms >= 0)
+    return (
+        cal.image_size == size
+        and cal.K.shape == (3, 3)
+        and np.isfinite(cal.K).all()
+        and np.all(cal.K.diagonal() > 0)
+        and np.allclose(cal.K[2], (0, 0, 1))
+        and cal.views >= 4
+        and cal.dist.size in (4, 5, 8, 12, 14)
+        and np.isfinite(cal.dist).all()
+        and np.isfinite(cal.rms)
+        and cal.rms >= 0
+    )
 
 
 def profiles(folder, size):
@@ -143,8 +152,9 @@ def label(canvas, text, x, y, scale=.53, colour=INK, width=920):
     """Write text that fits the given width."""
     font = cv2.FONT_HERSHEY_SIMPLEX
     length = cv2.getTextSize(text, font, scale, 1)[0][0]
-    cv2.putText(canvas, text, (x, y), font, scale * min(1, width/max(length, 1)),
-                colour, 1, cv2.LINE_AA)
+    cv2.putText(
+        canvas, text, (x, y), font, scale * min(1, width / max(length, 1)), colour, 1, cv2.LINE_AA
+    )
 
 
 class Setup:
@@ -185,9 +195,9 @@ class Setup:
         def button(x, name, key, top=476):
             """Draw one button."""
             w = 206
-            cv2.rectangle(img, (x, top), (x+w, top+41), TEAL, -1)
-            label(img, name, x+14, top+26, .49, (255, 255, 255), w-28)
-            self.buttons.append((x, x+w, top, key))
+            cv2.rectangle(img, (x, top), (x + w, top + 41), TEAL, -1)
+            label(img, name, x + 14, top + 26, .49, (255, 255, 255), w - 28)
+            self.buttons.append((x, x + w, top, key))
 
         label(img, "Settings    /    Lens calibration", 24, 35, .72)
         if self.demo:
@@ -201,19 +211,19 @@ class Setup:
             n = len(self.collector.obj)
             i = n % len(POSES)
             if self.demo:
-                i = min(n, len(POSES)-1)
+                i = min(n, len(POSES) - 1)
                 frame = marked_example(i)
                 label(img, f"Detected corners    /    {n} of {len(POSES)} captured", 24, 103)
             else:
                 label(img, f"Live camera    /    {n} saved", 24, 103)
             hint = POSES[i][0] if self.demo or n < 15 else "Try another angle or distance"
-            label(img, f"{i+1:02d}   {hint}", 488, 103, .55, TEAL)
+            label(img, f"{i + 1:02d}   {hint}", 488, 103, .55, TEAL)
             h, w = frame.shape[:2]
-            factor = min(448/w, 252/h)
+            factor = min(448 / w, 252 / h)
             preview = cv2.resize(frame, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
             ph, pw = preview.shape[:2]
             img[117:369, 24:472] = 224
-            img[243-ph//2:243-ph//2+ph, 248-pw//2:248-pw//2+pw] = preview
+            img[243 - ph // 2 : 243 - ph // 2 + ph, 248 - pw // 2 : 248 - pw // 2 + pw] = preview
             img[117:369, 488:936] = cv2.resize(example(i), (448, 252), interpolation=cv2.INTER_AREA)
             if self.demo:
                 if n == len(POSES):
@@ -245,11 +255,11 @@ class Setup:
                     if profile_label(self.active_name) != self.active_name:
                         label(img, profile_label(self.active_name).split("   /")[0], 267, 107, .48, MUTED, 300)
                     k = self.active.K
-                    label(img, f"fx  {k[0,0]:.3f}    fy  {k[1,1]:.3f} px", 24, 173)
-                    label(img, f"cx  {k[0,2]:.3f}    cy  {k[1,2]:.3f} px", 24, 201)
+                    label(img, f"fx  {k[0, 0]:.3f}    fy  {k[1, 1]:.3f} px", 24, 173)
+                    label(img, f"cx  {k[0, 2]:.3f}    cy  {k[1, 2]:.3f} px", 24, 201)
                     terms = "k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tauX tauY".split()
                     for j, value in enumerate(self.active.dist.ravel()):
-                        label(img, f"{terms[j]}   {value:.7g}", 24 + (j%3)*182, 237+(j//3)*24, .46, INK, 175)
+                        label(img, f"{terms[j]}   {value:.7g}", 24 + (j % 3) * 182, 237 + (j // 3) * 24, .46, INK, 175)
                     label(img, f"{self.active.views} views     Reprojection error   {self.active.rms:.3f} px",
                           24, 367, .5, TEAL)
                 else:
@@ -260,7 +270,7 @@ class Setup:
                 label(img, "Saved profiles", 608, 107, .61)
                 if self.saved:
                     path, candidate = self.saved[self.index]
-                    label(img, f"{self.index+1} of {len(self.saved)}    /    {path.stem}", 608, 142, .48, INK, 325)
+                    label(img, f"{self.index + 1} of {len(self.saved)}    /    {path.stem}", 608, 142, .48, INK, 325)
                     label(img, f"{candidate.views} views    {candidate.rms:.3f} px error", 608, 171, .48, MUTED)
                     if path.parent != self.folder or not self.verified:
                         status = "Unverified input. Check camera first."
@@ -303,8 +313,8 @@ class Setup:
             if cal is not None:
                 k = cal.K
                 label(img, f"{cal.views} views     Reprojection error   {cal.rms:.3f} px", 24, 280, .62, TEAL)
-                label(img, f"Focal length   {k[0,0]:.1f}, {k[1,1]:.1f} px      Optical centre   "
-                      f"{k[0,2]:.1f}, {k[1,2]:.1f} px", 24, 320)
+                label(img, f"Focal length   {k[0, 0]:.1f}, {k[1, 1]:.1f} px      Optical centre   "
+                      f"{k[0, 2]:.1f}, {k[1, 2]:.1f} px", 24, 320)
                 label(img, "Distortion   " + "    ".join(f"{v:.5f}" for v in cal.dist.ravel()), 24, 355)
         label(img, self.message if fresh else "Waiting for a fresh camera frame...", 24, 445, .51, TEAL)
         return img
@@ -386,8 +396,11 @@ class Setup:
                 if accepted and self.demo:
                     self.message = ""
                     return False
-                self.message = ("Captured. Change the pose." if accepted else
-                                "View not added. Check focus, show the full grid or change the angle more.")
+                self.message = (
+                    "Captured. Change the pose."
+                    if accepted
+                    else "View not added. Check focus, show the full grid or change the angle more."
+                )
             elif key == ord("u") and c.obj:
                 c.undo()
                 self.message = "Removed the last view."

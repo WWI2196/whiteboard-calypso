@@ -1,4 +1,5 @@
 """Optical clues for the operator. These are observations, not an OCR score."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from .geometry import shrink
 @dataclass(frozen=True)
 class BoardQuality:
     """How well the camera sees the board. Shown in the info panel."""
+
     width: int
     height: int
     light: int
@@ -52,8 +54,10 @@ class BoardQuality:
 
     def summary(self):
         """One line of text for the camera window."""
-        return (f"{self.width}x{self.height} px    Focus  {self.focus}    "
-                f"Light  {self.light}/255    Glare  {self.glare:.1%}")
+        return (
+            f"{self.width}x{self.height} px    Focus  {self.focus}    "
+            f"Light  {self.light}/255    Glare  {self.glare:.1%}"
+        )
 
     def public(self):
         """The same values for the web page."""
@@ -71,6 +75,8 @@ def measure(board, corners, angle=None):
     sides = np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1)
     width, height = round(float(min(sides[1::2]))), round(float(min(sides[::2])))
     h, w = board.shape[:2]
+    # Evaluate focus at or below the camera's resolution. Warping can enlarge
+    # the image without adding detail.
     scale = min(1., width / w, height / h, 640 / max(h, w))
     size = (max(16, round(w * scale)), max(16, round(h * scale)))
     raw = shrink(board, size)
@@ -86,4 +92,6 @@ def measure(board, corners, angle=None):
         gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, scale=.125)
         gradient = cv2.magnitude(gx, gy)
         edge = float(np.percentile(gradient[strong] / local[strong], 96))
-    return BoardQuality(width, height, light, glare, edge, round(float(angle)) if angle is not None else None)
+    return BoardQuality(
+        width, height, light, glare, edge, round(float(angle)) if angle is not None else None
+    )

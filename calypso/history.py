@@ -16,6 +16,7 @@ reference follows the board while ink is only added and is held while ink disapp
 Ink is measured on the person-free kept board, and any StableBoard reset (`epoch`) starts
 a fresh comparison. The PDF writer embeds the JPEGs directly, no PDF library.
 """
+
 from __future__ import annotations
 
 import time
@@ -38,12 +39,13 @@ def board_jpeg(board: np.ndarray, quality: int) -> bytes:
 @dataclass
 class Snapshot:
     """One saved board picture."""
+
     id: int
-    t: float            # wall clock (time.time())
-    kind: str           # periodic | writing | pre-erase | manual | final
+    t: float  # Wall-clock timestamp from time.time()
+    kind: str  # periodic | writing | pre-erase | manual | final
     jpeg: bytes
     size: tuple[int, int]
-    ink: float          # fraction of the board covered by ink
+    ink: float  # Fraction of the saved image covered by ink
     preview: bytes = b""
 
 
@@ -51,7 +53,9 @@ def ink_mask(board: np.ndarray, dark: bool = False, scale: int = 4) -> np.ndarra
     """Ink mask of a cleaned board at 1/scale size. Uses the min channel on light boards
     so pale colours count, the max channel on dark ones."""
     h, w = board.shape[:2]
-    small = cv2.resize(board, (max(1, w // scale), max(1, h // scale)), interpolation=cv2.INTER_AREA)
+    small = cv2.resize(
+        board, (max(1, w // scale), max(1, h // scale)), interpolation=cv2.INTER_AREA
+    )
     if dark:
         return small.max(axis=2) > 65
     return small.min(axis=2) < 190
@@ -100,7 +104,7 @@ class History:
 
     def _restart(self) -> None:
         """Another board: compare from the beginning again."""
-        self._ref = None            # Saved board image, ink mask and ink fraction
+        self._ref = None  # Saved board image, ink mask and ink fraction
         self._held_since = None
         self._losing = 0
         self._last_sample = -1e9
@@ -113,11 +117,12 @@ class History:
         self._pending = None
         self._losing = 0
 
-    def update(self, board: np.ndarray, now: float | None = None, epoch: int = 0,
-               obstructed: bool = False) -> str | None:
+    def update(
+        self, board: np.ndarray, now: float | None = None, epoch: int = 0, obstructed: bool = False
+    ) -> str | None:
         """Feed the kept board. Returns the kind of snapshot saved, or None."""
         now = time.monotonic() if now is None else now
-        if epoch != self._epoch:                       # Reset comparisons when the saved board is reset
+        if epoch != self._epoch:  # Reset comparisons when the saved board is reset
             self._epoch = epoch
             self._restart()
         if obstructed:
@@ -141,20 +146,20 @@ class History:
         saved = None
         if whole >= self.erase_fraction or region >= self.erase_fraction:
             self._losing += 1
-            if self._losing >= self.sustain:            # Ignore changes that last only one sample
+            if self._losing >= self.sustain:  # Ignore changes that last only one sample
                 self.add(ref_board, "pre-erase", ink=ref_ink, mask=ref_mask)
                 saved = "pre-erase"
                 self._ref = (board.copy(), mask, ink)
                 self._losing, self._held_since = 0, None
         elif whole < 0.05 and region < 0.15:
-            self._ref = (board.copy(), mask, ink)       # Advance the reference when ink is added
+            self._ref = (board.copy(), mask, ink)  # Advance the reference when ink is added
             self._losing, self._held_since = 0, None
         else:
             self._losing = 0
             if self._held_since is None:
-                self._held_since = now                  # Keep the reference from before the erasure
+                self._held_since = now  # Keep the reference from before the erasure
             elif now - self._held_since > self.hold:
-                self._ref = (board.copy(), mask, ink)   # Accept a small persistent decrease in ink
+                self._ref = (board.copy(), mask, ink)  # Accept a small persistent decrease in ink
                 self._held_since = None
         if saved is None and now - self._last_periodic >= self.every:
             self._last_periodic = now
@@ -218,8 +223,10 @@ class History:
         if kind != "final":
             self._last_saved_mask = self._baseline = mask
             self._pending = None
-        if len(self.items) > self.max_items:            # drop oldest periodic first
-            drop = next((i for i, s in enumerate(self.items) if s.kind in ("periodic", "writing")), 0)
+        if len(self.items) > self.max_items:  # Discard the oldest periodic snapshot first
+            drop = next(
+                (i for i, s in enumerate(self.items) if s.kind in ("periodic", "writing")), 0
+            )
             del self.items[drop]
         return snap
 
@@ -231,8 +238,9 @@ class History:
 
     def jpeg(self, snap_id: int, preview: bool = False) -> bytes | None:
         """One saved board by its number."""
-        return next((s.preview if preview else s.jpeg for s in list(self.items)
-                     if s.id == snap_id), None)
+        return next(
+            (s.preview if preview else s.jpeg for s in list(self.items) if s.id == snap_id), None
+        )
 
     def image(self, i: int) -> np.ndarray:
         """One saved board as a picture we can work with."""
@@ -248,19 +256,24 @@ class History:
 
 def write_pdf(pages: list[tuple[bytes, tuple[int, int]]], page_width_pt: float = 842.0) -> bytes:
     """PDF with one JPEG per page. Pages are 842 pt wide (A4 long side), image aspect."""
-    objs: list[bytes] = []          # object k (1-based) = objs[k-1]
+    objs: list[bytes] = []  # object k (1-based) = objs[k-1]
     kids = []
     for i, (jpeg, (w, h)) in enumerate(pages):
         page_no, content_no, image_no = 3 + 3 * i, 4 + 3 * i, 5 + 3 * i
         pw, ph = page_width_pt, page_width_pt * h / w
         draw = f"q {pw:.2f} 0 0 {ph:.2f} 0 0 cm /Im0 Do Q".encode()
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] "
-                    f"/Resources << /XObject << /Im0 {image_no} 0 R >> >> "
-                    f"/Contents {content_no} 0 R >>".encode())
+        objs.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2f} {ph:.2f}] "
+            f"/Resources << /XObject << /Im0 {image_no} 0 R >> >> "
+            f"/Contents {content_no} 0 R >>".encode()
+        )
         objs.append(b"<< /Length %d >>\nstream\n" % len(draw) + draw + b"\nendstream")
-        objs.append(f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB "
-                    f"/BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg)} >>\nstream\n".encode()
-                    + jpeg + b"\nendstream")
+        objs.append(
+            f"<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB "
+            f"/BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg)} >>\nstream\n".encode()
+            + jpeg
+            + b"\nendstream"
+        )
         kids.append(f"{page_no} 0 R")
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
             f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()] + objs

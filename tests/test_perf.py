@@ -29,8 +29,8 @@ def test_slow_camera_is_not_blamed_on_the_computer():
 
 def test_reconnected_camera_and_pause_start_a_new_measurement():
     m = _run(1)
-    m.update(2, {"total": 1.}, now=3.1, cpu=0.)       # ids restart
-    m.update(400, {"total": 1.}, now=60., cpu=0.)     # long pause
+    m.update(2, {"total": 1.}, now=3.1, cpu=0.)    # ids restart
+    m.update(400, {"total": 1.}, now=60., cpu=0.)  # long pause
     assert m.level == "Good" and m.camera_fps == pytest.approx(30, abs=1)
 
 
@@ -39,5 +39,9 @@ def test_camera_window_shows_the_device_line(details):
     frame = np.zeros((720, 1280, 3), np.uint8)
     extra = {"details": details, "live": True}
     without = draw_camera(frame, FrameResult(), extra)
-    assert np.array_equal(without, draw_camera(frame, FrameResult(), {**extra, "meter": DeviceMeter()}))
-    assert not np.array_equal(without, draw_camera(frame, FrameResult(), {**extra, "meter": _run(4)}))
+    assert np.array_equal(
+        without, draw_camera(frame, FrameResult(), {**extra, "meter": DeviceMeter()})
+    )
+    assert not np.array_equal(
+        without, draw_camera(frame, FrameResult(), {**extra, "meter": _run(4)})
+    )

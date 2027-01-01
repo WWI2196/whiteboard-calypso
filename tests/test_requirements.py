@@ -1,4 +1,5 @@
 """requirements*.txt (for pip users) match uv.lock. After changing dependencies: `uv run poe requirements`."""
+
 import os
 import shutil
 import subprocess
@@ -23,5 +24,5 @@ def _pins(text):
 def test_requirements_file_matches_the_lock(name):
     out = subprocess.run(["uv", "export", "--frozen", "--format", "requirements-txt", "--no-hashes", *FILES[name]],
                          cwd=ROOT, capture_output=True, text=True, check=True,
-                         env={**os.environ, "UV_NO_GROUP": ""}).stdout   # The export is identical when the native build group is disabled
+                         env={**os.environ, "UV_NO_GROUP": ""}).stdout  # The export is identical when the native build group is disabled
     assert _pins((ROOT / name).read_text()) == _pins(out), f"{name} is stale: run `uv run poe requirements`"

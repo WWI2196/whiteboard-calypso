@@ -24,7 +24,8 @@ template <typename T>
 // Allocate an output array whose storage is released with the NumPy owner.
 nb::ndarray<nb::numpy, T> new_array(std::initializer_list<size_t> shape) {
     size_t n = 1;
-    for (size_t s : shape) n *= s;
+    for (size_t s : shape)
+        n *= s;
     T* data = new T[n]();
     nb::capsule owner(data, [](void* p) noexcept { delete[] static_cast<T*>(p); });
     return nb::ndarray<nb::numpy, T>(data, shape, owner);
@@ -32,18 +33,21 @@ nb::ndarray<nb::numpy, T> new_array(std::initializer_list<size_t> shape) {
 
 // Convert the four NumPy corners to C++ points.
 void read_quad(const In<float, nb::shape<4, 2>>& q, calypso::Point out[4]) {
-    for (int k = 0; k < 4; ++k) out[k] = {q(k, 0), q(k, 1)};
+    for (int k = 0; k < 4; ++k)
+        out[k] = {q(k, 0), q(k, 1)};
 }
 
 // Raise a Python exception for invalid arguments.
 void require(bool ok, const char* msg) {
-    if (!ok) throw std::invalid_argument(msg);
+    if (!ok)
+        throw std::invalid_argument(msg);
 }
 
 }  // namespace
 
 NB_MODULE(_core, m) {
-    m.doc() = "Calypso C++ core: per-frame vision kernels (see calypso/twins.py for the Python twins).";
+    m.doc() =
+        "Calypso C++ core: per-frame vision kernels (see calypso/twins.py for the Python twins).";
     m.attr("__version__") = "0.1.0";
 
     m.def(
@@ -65,8 +69,8 @@ NB_MODULE(_core, m) {
 
     m.def(
         "refine_quad",
-        [](In<float, nb::ndim<2>> gray, In<float, nb::shape<4, 2>> quad, int search,
-           int samples, double min_step) -> nb::object {
+        [](In<float, nb::ndim<2>> gray, In<float, nb::shape<4, 2>> quad, int search, int samples,
+           double min_step) -> nb::object {
             calypso::Point q[4], r[4];
             read_quad(quad, q);
             bool ok;
@@ -75,7 +79,8 @@ NB_MODULE(_core, m) {
                 ok = calypso::refine_quad(gray.data(), (int)gray.shape(0), (int)gray.shape(1), q,
                                           search, samples, min_step, r);
             }
-            if (!ok) return nb::none();
+            if (!ok)
+                return nb::none();
             auto out = new_array<float>({4, 2});
             for (int k = 0; k < 4; ++k) {
                 out.data()[2 * k] = (float)r[k].x;
@@ -90,7 +95,8 @@ NB_MODULE(_core, m) {
         "fit_line_huber",
         [](In<double, nb::shape<-1, 2>> pts, double c, int iterations) {
             std::vector<calypso::Point> v(pts.shape(0));
-            for (size_t i = 0; i < v.size(); ++i) v[i] = {pts(i, 0), pts(i, 1)};
+            for (size_t i = 0; i < v.size(); ++i)
+                v[i] = {pts(i, 0), pts(i, 1)};
             require(v.size() >= 2, "need at least 2 points");
             auto out = new_array<double>({4});
             calypso::fit_line_huber(v, c, iterations, out.data());
@@ -109,7 +115,8 @@ NB_MODULE(_core, m) {
             }
             return out;
         },
-        "values"_a, "lo"_a, "hi"_a, "Keep pixels >= lo that connect to a pixel >= hi (255/0 mask).");
+        "values"_a, "lo"_a, "hi"_a,
+        "Keep pixels >= lo that connect to a pixel >= hi (255/0 mask).");
 
     m.def(
         "ink_alpha",
@@ -138,7 +145,8 @@ NB_MODULE(_core, m) {
             {
                 nb::gil_scoped_release release;
                 calypso::compose(norm.data(), alpha.data(), gate.data(), (int)h, (int)w, t_floor,
-                                 t_full, gamma, static_cast<calypso::ComposeMode>(mode), out.data());
+                                 t_full, gamma, static_cast<calypso::ComposeMode>(mode),
+                                 out.data());
             }
             return out;
         },
@@ -162,29 +170,34 @@ NB_MODULE(_core, m) {
         "stable_update",
         [](InOut<uint8_t, nb::ndim<3>> board, InOut<uint8_t, nb::ndim<2>> board_raw,
            In<uint8_t, nb::ndim<3>> cleaned, In<uint8_t, nb::ndim<2>> small,
-           In<int32_t, nb::ndim<1>> ys, In<int32_t, nb::ndim<1>> xs,
-           In<int32_t, nb::ndim<1>> ys_s, In<int32_t, nb::ndim<1>> xs_s,
-           In<uint8_t, nb::ndim<2>> skip, In<uint8_t, nb::ndim<2>> objects,
-           In<int32_t, nb::ndim<2>> still, int n_object, double diff_thresh) {
+           In<int32_t, nb::ndim<1>> ys, In<int32_t, nb::ndim<1>> xs, In<int32_t, nb::ndim<1>> ys_s,
+           In<int32_t, nb::ndim<1>> xs_s, In<uint8_t, nb::ndim<2>> skip,
+           In<uint8_t, nb::ndim<2>> objects, In<int32_t, nb::ndim<2>> still, int n_object,
+           double diff_thresh) {
             const int H = (int)board.shape(0), W = (int)board.shape(1);
             const int h = (int)board_raw.shape(0), w = (int)board_raw.shape(1);
             const int gy = (int)skip.shape(0), gx = (int)skip.shape(1);
             require(board.shape(2) == 3 && cleaned.shape(2) == 3, "boards must be HxWx3");
-            require((int)cleaned.shape(0) == H && (int)cleaned.shape(1) == W, "cleaned shape mismatch");
+            require((int)cleaned.shape(0) == H && (int)cleaned.shape(1) == W,
+                    "cleaned shape mismatch");
             require((int)small.shape(0) == h && (int)small.shape(1) == w, "small shape mismatch");
-            require((int)ys.shape(0) == gy + 1 && (int)xs.shape(0) == gx + 1, "cell bounds mismatch");
-            require((int)ys_s.shape(0) == gy + 1 && (int)xs_s.shape(0) == gx + 1, "cell bounds mismatch");
-            require((int)objects.shape(0) == gy && (int)objects.shape(1) == gx, "objects shape mismatch");
+            require((int)ys.shape(0) == gy + 1 && (int)xs.shape(0) == gx + 1,
+                    "cell bounds mismatch");
+            require((int)ys_s.shape(0) == gy + 1 && (int)xs_s.shape(0) == gx + 1,
+                    "cell bounds mismatch");
+            require((int)objects.shape(0) == gy && (int)objects.shape(1) == gx,
+                    "objects shape mismatch");
             require((int)still.shape(0) == gy && (int)still.shape(1) == gx, "still shape mismatch");
-            require(ys.data()[gy] <= H && xs.data()[gx] <= W && ys_s.data()[gy] <= h && xs_s.data()[gx] <= w,
+            require(ys.data()[gy] <= H && xs.data()[gx] <= W && ys_s.data()[gy] <= h &&
+                        xs_s.data()[gx] <= w,
                     "cell bounds outside the image");
             int copied;
             {
                 nb::gil_scoped_release release;
-                copied = calypso::stable_update(board.data(), board_raw.data(), cleaned.data(),
-                                                small.data(), H, W, h, w, ys.data(), xs.data(),
-                                                ys_s.data(), xs_s.data(), gy, gx, skip.data(),
-                                                objects.data(), still.data(), n_object, diff_thresh);
+                copied = calypso::stable_update(
+                    board.data(), board_raw.data(), cleaned.data(), small.data(), H, W, h, w,
+                    ys.data(), xs.data(), ys_s.data(), xs_s.data(), gy, gx, skip.data(),
+                    objects.data(), still.data(), n_object, diff_thresh);
             }
             return copied;
         },

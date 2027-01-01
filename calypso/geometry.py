@@ -7,6 +7,7 @@ focal length and the rectangle's width/height ratio can both be recovered. This 
 stops text looking squashed when the camera sees the board from a steep angle and we
 don't know the board's size.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -45,7 +46,9 @@ def line_through(p, q) -> np.ndarray:
 
 def max_corner_distance(a: np.ndarray, b: np.ndarray) -> float:
     """Compare two outlines corner by corner. Returns the largest distance in pixels."""
-    return float(np.max(np.linalg.norm(np.asarray(a, np.float64) - np.asarray(b, np.float64), axis=1)))
+    return float(
+        np.max(np.linalg.norm(np.asarray(a, np.float64) - np.asarray(b, np.float64), axis=1))
+    )
 
 
 def quad_diagonal(q: np.ndarray) -> float:
@@ -62,6 +65,7 @@ class BoardModel:
     `marker` wide. Measure the real board once; then the board is found even when only 2
     markers are visible, and its true shape is known.
     """
+
     width: float = 120.0
     height: float = 90.0
     marker: float = 6.0
@@ -125,7 +129,8 @@ def estimate_aspect(corners: np.ndarray, image_size: tuple[int, int],
     if abs(n2[2]) > 1e-6 and abs(n3[2]) > 1e-6:
         f2 = -(1.0 / (n2[2] * n3[2])) * (
             (n2[0] * n3[0] - (n2[0] * n3[2] + n2[2] * n3[0]) * u0 + n2[2] * n3[2] * u0 * u0)
-            + (n2[1] * n3[1] - (n2[1] * n3[2] + n2[2] * n3[1]) * v0 + n2[2] * n3[2] * v0 * v0))
+            + (n2[1] * n3[1] - (n2[1] * n3[2] + n2[2] * n3[1]) * v0 + n2[2] * n3[2] * v0 * v0)
+        )
         # Limit the estimated field of view to approximately 10–150 degrees.
         if f2 > 0:
             f = float(np.sqrt(f2))
@@ -157,10 +162,11 @@ def output_size(aspect: float, long_side: int) -> tuple[int, int]:
 @dataclass
 class Pose:
     """From where the camera sees the board."""
-    angle_deg: float            # board normal vs the camera's line of sight to the board centre
-    distance_cm: float | None   # camera to board centre; None when the board size is unknown
-    focal: float                # px
-    source: str                 # calibrated | estimated | assumed (focal length)
+
+    angle_deg: float  # Angle between the board normal and the ray to its centre
+    distance_cm: float | None  # Distance when the board size is known
+    focal: float  # px
+    source: str  # Focal length source (calibrated, estimated or assumed)
 
 
 def camera_matrix(focal: float, image_size: tuple[int, int]) -> np.ndarray:
@@ -213,7 +219,7 @@ def board_pose(corners: np.ndarray, image_size: tuple[int, int], K: np.ndarray |
     # Remove camera intrinsics to recover the board's rotation axes and translation.
     B = np.linalg.inv(K) @ H
     lam = 2.0 / (np.linalg.norm(B[:, 0]) + np.linalg.norm(B[:, 1]))
-    if B[2, 2] * lam < 0:       # board in front of the camera
+    if B[2, 2] * lam < 0:  # Choose the sign that places the board in front of the camera
         lam = -lam
     r1, r2, t = lam * B[:, 0], lam * B[:, 1], lam * B[:, 2]
     # The cross product gives the board normal.

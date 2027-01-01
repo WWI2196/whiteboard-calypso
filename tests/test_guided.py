@@ -1,4 +1,5 @@
 """Exercise the desktop calibration controller without a camera or display."""
+
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2

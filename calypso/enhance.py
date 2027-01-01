@@ -25,6 +25,7 @@ method described in PyLops. The forward model and ink constraints are ours.
 
 Three simple textbook methods ("divide", "blackhat", "adaptive") are there to compare with.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -41,13 +42,14 @@ MODES = {"colour": 0, "mono": 1, "dark": 2}
 @dataclass
 class CleanParams:
     """Numbers used by the `scan` and `colour` looks. The default look, `natural`, does not need them."""
-    sat_weight: float = 0.7     # Weight for chromatic ink coverage, including pale markers
-    glare_ratio: float = 1.12   # Glare threshold relative to the local lighting estimate
-    lo_min: int = 12            # Minimum weak-ink coverage (0–255)
-    hi_min: int = 34            # Minimum peak coverage required within a stroke (0–255)
-    noise_k: float = 4.0        # Noise multiplier in the weak threshold
-    gamma: float = 0.75         # Ink tone curve exponent. Values below 1 darken strokes.
-    gate_dilate: int = 3        # Expand the mask to preserve antialiased stroke edges
+
+    sat_weight: float = 0.7  # Weight for chromatic ink coverage, including pale markers
+    glare_ratio: float = 1.12  # Glare threshold relative to the local lighting estimate
+    lo_min: int = 12  # Minimum weak-ink coverage (0–255)
+    hi_min: int = 34  # Minimum peak coverage required within a stroke (0–255)
+    noise_k: float = 4.0  # Noise multiplier in the weak threshold
+    gamma: float = 0.75  # Ink tone curve exponent. Values below 1 darken strokes.
+    gate_dilate: int = 3  # Expand the mask to preserve antialiased stroke edges
 
 
 def _without_reflections(small: np.ndarray) -> np.ndarray:
@@ -82,7 +84,7 @@ def board_lighting(board: np.ndarray, exclude: np.ndarray | None = None) -> np.n
         ex = cv2.resize(exclude.astype(np.uint8), (sw, sh), interpolation=cv2.INTER_NEAREST)
         if not ex.all():
             small = cv2.inpaint(small, ex, 3, cv2.INPAINT_TELEA)
-    k = max(3, (w // 320) | 1)   # wider than a marker stroke at this scale
+    k = max(3, (w // 320) | 1)  # Use a window wider than a marker stroke at this scale
     disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     small = cv2.dilate(small, disk)
     # Measure local brightness inside the reflection. Inset the sample by one pixel
@@ -147,7 +149,7 @@ def _scan_density(alpha, lo, hi, gamma):
     faint = cv2.convertScaleAbs(cv2.subtract(depth, round(.5 * lo)),
                                 alpha=255 / (max(15, hi * 1.05) - .5 * lo))
     cv2.copyTo(faint, weak, ramp)
-    curve = np.uint8(np.rint(255 * (np.arange(256)/255) ** gamma))
+    curve = np.uint8(np.rint(255 * (np.arange(256) / 255) ** gamma))
     return cv2.LUT(ramp, curve)
 
 
@@ -173,8 +175,8 @@ def _separate_strokes(smooth: np.ndarray, ink: np.ndarray, sigma: float) -> np.n
 def scan_grid(native, size):
     """Bound the fine grid to small boards with sufficient display resolution."""
     w, h = native
-    if max(native) <= 480 and size[0] >= 2*w and size[1] >= 2*h:
-        return 2*w, 2*h
+    if max(native) <= 480 and size[0] >= 2 * w and size[1] >= 2 * h:
+        return 2 * w, 2 * h
     return native
 
 
@@ -210,7 +212,7 @@ def _fine_coverage(observed: np.ndarray, sigma: float, blur: float) -> np.ndarra
 def _refine_pen(out, observed, allowed, sigma, blur):
     """Refine only small patches of accepted neutral ink. Bound work on busy boards."""
     h, w = allowed.shape
-    enlarged = cv2.resize(out, (2*w, 2*h), interpolation=cv2.INTER_CUBIC)
+    enlarged = cv2.resize(out, (2 * w, 2 * h), interpolation=cv2.INTER_CUBIC)
     patches = cv2.dilate(np.uint8(allowed), np.ones((15, 19), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(patches)
     budget = 18000
@@ -218,7 +220,7 @@ def _refine_pen(out, observed, allowed, sigma, blur):
         x, y, width, height, _ = stats[index]
         if width * height > budget:
             continue
-        region = np.s_[y:y+height, x:x+width]
+        region = np.s_[y : y + height, x : x + width]
         mask = allowed[region] & (labels[region] == index)
         if np.count_nonzero(mask) < 6:
             continue
@@ -226,7 +228,7 @@ def _refine_pen(out, observed, allowed, sigma, blur):
         refined = _fine_coverage(observed[region], sigma, blur)
         # Keep some of the original stroke at junctions. The mask fades
         # at the edge of the pen and never includes marker colours.
-        crop = enlarged[2*y:2*(y+height), 2*x:2*(x+width)]
+        crop = enlarged[2 * y : 2 * (y + height), 2 * x : 2 * (x + width)]
         # Limit lightening near the noise floor to preserve soft, narrow strokes.
         weight = cv2.resize(np.float32(mask), refined.shape[::-1])
         weight *= np.where(refined > crop[:, :, 0], np.float32(.55), np.float32(.78))
@@ -246,8 +248,9 @@ def soften(scan: np.ndarray, colour: float = .72) -> np.ndarray:
     return cv2.addWeighted(scan, colour, grey, 1 - colour, 0)
 
 
-def followed_lighting(board: np.ndarray, exclude: np.ndarray | None = None,
-                      kept: np.ndarray | None = None) -> np.ndarray:
+def followed_lighting(
+    board: np.ndarray, exclude: np.ndarray | None = None, kept: np.ndarray | None = None
+) -> np.ndarray:
     """Lighting of the bare board that follows the edge of a shadow or a reflection.
 
     `board_lighting` is smooth, which leaves a glowing line along such an edge. Closing
@@ -261,12 +264,16 @@ def followed_lighting(board: np.ndarray, exclude: np.ndarray | None = None,
     if exclude is not None and exclude.any() and not exclude.all():
         small = cv2.inpaint(small, cv2.resize(np.uint8(exclude), (sw, sh), interpolation=cv2.INTER_NEAREST),
                             3, cv2.INPAINT_TELEA)
-    k = max(5, sw // 22) | 1                # wider than a bold stroke
+    k = max(5, sw // 22) | 1  # Keep the closing window wider than bold ink
     # Morphological closing fills narrow, dark strokes to estimate the board illumination.
-    closed = cv2.morphologyEx(small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    closed = cv2.morphologyEx(
+        small, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    )
     closed = cv2.medianBlur(closed, 5)
     # Estimate illumination around wide shapes with the luminance or chroma of filled ink.
-    wide = cv2.GaussianBlur(_without_reflections(cv2.dilate(small, np.ones((k, k), np.uint8))), (0, 0), k)
+    wide = cv2.GaussianBlur(
+        _without_reflections(cv2.dilate(small, np.ones((k, k), np.uint8))), (0, 0), k
+    )
     shade = (np.float32(closed) + 1) / (np.float32(wide) + 1)
     dark = shade.min(axis=2) < .5
     if kept is not None:
@@ -312,13 +319,14 @@ def _frame_marks(density: np.ndarray) -> np.ndarray:
     return cv2.dilate(found, np.ones((3, 3), np.uint8)) > 0
 
 
-WHITE = 250     # Target luminance of the bare board in natural mode
-PEN = .095      # Reference marker darkness in normal light, measured in pen_look
-GRAIN = .0045   # Upper ink coverage near a bare pixel in normal light
+WHITE = 250    # Target luminance of the bare board in natural mode
+PEN = .095     # Reference marker darkness in normal light, measured in pen_look
+GRAIN = .0045  # Upper ink coverage near a bare pixel in normal light
 
 
-def pen_look(board: np.ndarray, light: np.ndarray,
-             exclude: np.ndarray | None = None) -> tuple[float, float] | None:
+def pen_look(
+    board: np.ndarray, light: np.ndarray, exclude: np.ndarray | None = None
+) -> tuple[float, float] | None:
     """How dark the pen is, and how steep the edges of its strokes are for that: 0.4 or more in
     focus, under 0.3 out of focus, for thin and wide strokes alike. None if there is too little
     writing to tell."""
@@ -327,7 +335,7 @@ def pen_look(board: np.ndarray, light: np.ndarray,
     density = cv2.max(cv2.transform(ink, third), 0.)
     if exclude is not None:
         density[cv2.dilate(np.uint8(exclude), np.ones((9, 9), np.uint8)) > 0] = 0
-    m = max(4, board.shape[1] // 30)                    # Exclude the board frame
+    m = max(4, board.shape[1] // 30)  # Exclude the board frame
     density = density[m:-m, m:-m]
     soft = cv2.GaussianBlur(density, (0, 0), 1.3)
     noise = np.percentile(cv2.dilate(soft, np.ones((7, 7), np.uint8))[::4, ::4], 20)
@@ -373,9 +381,9 @@ def natural(board: np.ndarray, light: np.ndarray, size: tuple[int, int] | None =
     # include writing when the board is densely filled.
     around = cv2.GaussianBlur(cv2.dilate(soft, np.ones((7, 7), np.uint8)), (0, 0), 2)
     grain = float(np.clip(np.percentile(around[::4, ::4], 20) / GRAIN, 1, 4))
-    # Sharpen ink while keeping the bare board smooth.
+    # Restrict sharpening to ink and lower the gain as sensor noise increases.
     stroke = np.clip((cv2.dilate(soft, np.ones((3, 3), np.uint8)) / grain - .02) / .04, 0, 1)
-    sharp = soft + (1 / grain + amount / grain * stroke) * (density - soft)     # Reduce sharpening as noise increases
+    sharp = soft + (1 / grain + amount / grain * stroke) * (density - soft)
     # Estimate pigment colour over a wider neighbourhood because camera chroma is
     # sampled more coarsely than luminance. Weight the interior of the stroke most.
     weight = cv2.merge([density + 1e-4] * 3)
@@ -415,7 +423,9 @@ def front_objects(scan: np.ndarray, raw: np.ndarray) -> tuple[np.ndarray | None,
     size = (max(8, round(w * s)), max(8, round(h * s)))
     ink = np.uint8(shrink(scan, size).min(axis=2) < 215)
     solid = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    solid = cv2.morphologyEx(
+        solid, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    )
     if not solid.any():
         return None, None
     # Connect nearby parts of the same object before checking contact with the board edge.
@@ -439,16 +449,19 @@ def front_objects(scan: np.ndarray, raw: np.ndarray) -> tuple[np.ndarray | None,
     inner[m:-m, m:-m] = True
     for i in touching[touching > 0]:
         here = (parts == i) & (solid > 0)
-        if inner[here].mean() < .1:       # Component follows the board frame
+        if inner[here].mean() < .1:  # Component follows the board frame
             frame |= np.uint8(parts == i)
         elif foreign[here].mean() > .5:
             mask |= np.uint8(parts == i)
-    return tuple(cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool) if m.any() else None
-                 for m in (mask, frame))
+    return tuple(
+        cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST).astype(bool) if m.any() else None
+        for m in (mask, frame)
+    )
 
 
-def verify_strokes(raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5,
-                   ignore: np.ndarray | None = None) -> np.ndarray:
+def verify_strokes(
+    raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5, ignore: np.ndarray | None = None
+) -> np.ndarray:
     """Drop eraser smudges from a cleaned board and restore the pen colour of faint words.
 
     Cleaning amplifies faint pen, and half-wiped ink with it. A smudge is only as dark as the
@@ -483,14 +496,16 @@ def verify_strokes(raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5,
         b, g, r = cv2.split(cv2.divide(light - small, cv2.max(light, 1.)))
         return cv2.max(cv2.max(b, g), r)
     depth = darkness(light)
-    narrow = darkness(cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((max(7, k // 2 | 1),) * 2, np.uint8)))
+    narrow = darkness(
+        cv2.morphologyEx(small, cv2.MORPH_CLOSE, np.ones((max(7, k // 2 | 1),) * 2, np.uint8))
+    )
 
     n, labels = cv2.connectedComponents(ink)
     ys, xs = np.nonzero(ink)
     owner = labels[ys, xs]
     count = np.bincount(owner, minlength=n)
     first = np.cumsum(count) - count
-    def upper(values):   # 90th percentile of every stroke
+    def upper(values):  # 90th percentile of every stroke
         """One value for every stroke: its 90th percentile, so nearly its darkest part."""
         value = values[ys, xs]
         order = np.argsort(owner + np.minimum(value, .999), kind="stable")
@@ -565,12 +580,12 @@ def verify_strokes(raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5,
     # Estimate pigment from short stroke segments to separate touching colours.
     # Use the full stroke or word only when the local sample is too small.
     tile = max(12, round(max(size) / 16))
-    gy, gx = np.mgrid[:size[1], :size[0]]
+    gy, gx = np.mgrid[: size[1], : size[0]]
     pieces = labels.astype(np.int64) * 4096 + (gy // tile) * 64 + gx // tile
     _, words = cv2.connectedComponents(cv2.dilate(ink, np.ones((5, k), np.uint8)))
-    at = ink > 0             # Exclude rejected strokes
+    at = ink > 0  # Exclude rejected strokes
     xs = np.nonzero(at)[1]
-    pen_colour = np.zeros((xs.size, 3), np.float32)      # per ink pixel
+    pen_colour = np.zeros((xs.size, 3), np.float32)  # Estimated BGR colour per retained ink pixel
     strength = np.zeros(xs.size, np.float32)
     least, plain = np.full(xs.size, -1), np.ones(xs.size, np.float32)
     sample = core[at]
@@ -594,8 +609,9 @@ def verify_strokes(raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5,
         top, spread = spread_of(hue)
         # Coarse chroma sampling can make thin black strokes look brown under warm light.
         # Require channel differences in both absolute and relative intensity to infer pigment.
-        spread = np.where(levels.argmin(axis=1) == hue.argmin(axis=1),
-                          np.minimum(spread, spread_of(levels)[1]), 0)
+        spread = np.where(
+            levels.argmin(axis=1) == hue.argmin(axis=1), np.minimum(spread, spread_of(levels)[1]), 0
+        )
         # Blend in colour gradually to avoid flicker around the acceptance threshold.
         amount = np.clip((spread - .18) / .12, 0, 1) * (top > .015) * (area >= enough)
         colour = np.clip(1 - hue / top[:, None], 0, 1)
@@ -615,7 +631,11 @@ def verify_strokes(raw: np.ndarray, scan: np.ndarray, *, smudge: float = 6.5,
         paint[at] = pen_colour * strength[:, None]
         paint = cv2.boxFilter(paint, -1, (5, 5), normalize=False)
         paint /= np.maximum(weight, 1)[:, :, None]
-        where = cv2.resize(np.uint8(near_ink & (paint.max(axis=2) > .02)), (w, h), interpolation=cv2.INTER_NEAREST) > 0
+        where = cv2.resize(
+            np.uint8(near_ink & (paint.max(axis=2) > .02)),
+            (w, h),
+            interpolation=cv2.INTER_NEAREST
+        ) > 0
         where &= cv2.resize(np.uint8(coloured), (w, h), interpolation=cv2.INTER_NEAREST) == 0
         paint = cv2.resize(paint, (w, h), interpolation=cv2.INTER_LINEAR)[where]
         grey = out[where].min(axis=1, keepdims=True).astype(np.float32)
@@ -636,9 +656,9 @@ class Cleaner:
         self.p = params or CleanParams()
         self.last_thresholds = (0, 0)
         self.last_glare_frac = 0.0
-        self._pen = None           # Stroke darkness and sharpness measured by pen_look
-        self.paper = None          # Observed colour of the bare board
-        self.objects = None        # Foreground mask from the previous board sample
+        self._pen = None  # Stroke darkness and sharpness measured by pen_look
+        self.paper = None  # Observed colour of the bare board
+        self.objects = None  # Foreground mask from the previous board sample
 
     def __call__(self, board: np.ndarray, exclude: np.ndarray | None = None,
                  preset: str | None = None, kept: np.ndarray | None = None) -> np.ndarray:
@@ -686,10 +706,13 @@ class Cleaner:
                       shadow=.25 if near else .06, strength=2.2 * float(np.clip(PEN / dark, 1, 1.45)))
         self.objects, frame = front_objects(cv2.divide(seen, light, scale=255), seen)
         if frame is not None:
-            out[cv2.resize(np.uint8(frame), out.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0] = WHITE
+            out[
+                cv2.resize(np.uint8(frame), out.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
+            ] = WHITE
         if self.objects is not None:
-            self.objects = cv2.resize(np.uint8(self.objects), out.shape[1::-1],
-                                      interpolation=cv2.INTER_NEAREST).astype(bool)
+            self.objects = cv2.resize(
+                np.uint8(self.objects), out.shape[1::-1], interpolation=cv2.INTER_NEAREST
+            ).astype(bool)
         return out
 
     def _verify(self, raw, scan, exclude):
@@ -742,7 +765,8 @@ class Cleaner:
         gray = cv2.cvtColor(norm, cv2.COLOR_BGR2GRAY)
         depth = cv2.bitwise_not(gray)
         glare = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) > (
-            cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY).astype(np.float32) * self.p.glare_ratio)
+            cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY).astype(np.float32) * self.p.glare_ratio
+        )
         self.last_glare_frac = float(glare.mean())
 
         # Measure narrow dark ridges before lighting division rounds away
@@ -761,8 +785,9 @@ class Cleaner:
         smooth = cv2.GaussianBlur(luminance, (0, 0), .74 - .1 * sensitivity)
         residual = cv2.absdiff(luminance, cv2.GaussianBlur(luminance, (0, 0), 1.0))
         noise = float(np.median(residual[::2, ::2]))
-        ridge = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT,
-                                 cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        ridge = cv2.morphologyEx(
+            smooth, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+        )
         observed = ridge
         ridge = cv2.addWeighted(ridge, 2.7, cv2.GaussianBlur(ridge, (0, 0), 1.12), -1.7, 0)
         ridge[glare] = 0
@@ -800,8 +825,9 @@ class Cleaner:
         # Wall shadows follow the paper rim. Drop weak isolated responses
         # confined to it, never crop an entire strip of the writing area.
         rim = min(18, round(min(native) * 0.07))
-        peripheral = ((x + width < rim) | (y + height < rim)
-                      | (x > native[0] - rim) | (y > native[1] - rim))
+        peripheral = (
+            (x + width < rim) | (y + height < rim) | (x > native[0] - rim) | (y > native[1] - rim)
+        )
         peripheral[np.unique(labels[depth > 30])] = False
         gate[(nearby == 0) | peripheral[labels]] = 0
 
@@ -813,8 +839,8 @@ class Cleaner:
             _, groups, boxes, _ = cv2.connectedComponentsWithStats(grouped)
             span = np.maximum(boxes[:, 2] - 10, boxes[:, 3] - 6)
             x, y, w, h, _ = boxes.T
-            border = ((x + w < 2*rim) | (y + h < 2*rim)
-                      | (x > native[0] - 2*rim) | (y > native[1] - 2*rim))
+            border = ((x + w < 2 * rim) | (y + h < 2 * rim)
+                      | (x > native[0] - 2 * rim) | (y > native[1] - 2 * rim))
             weak = border & (span < min(32, round(.1 * max(native))))
             weak[np.unique(groups[(gate > 0) & (observed > 4.5)])] = False
             gate[weak[groups]] = 0
@@ -884,7 +910,7 @@ class Cleaner:
             # Reject isolated sensor noise without discarding narrow lines.
             edges = kernels.hysteresis(coverage, 9, 19)
             ramp = cv2.bitwise_and(tone, cv2.bitwise_or(edges, cv2.compare(colour, 0, cv2.CMP_GT)))
-            cv2.copyTo(cv2.addWeighted(ramp, detail, pen, 1-detail, 0), strong, pen)
+            cv2.copyTo(cv2.addWeighted(ramp, detail, pen, 1 - detail, 0), strong, pen)
         out = kernels.compose(norm, coverage, pen, 0., 0.01, 1., 0)
         size = output_size or board.shape[1::-1]
         grid = scan_grid(native, size)
@@ -915,7 +941,7 @@ class Cleaner:
         weak specks, and paint what is left on a clean board."""
         p = self.p
         bg = board_lighting(board, exclude)
-        norm = cv2.divide(board, bg, scale=255)                   # 255 = bare board
+        norm = cv2.divide(board, bg, scale=255)  # Bare board maps to 255
         if scan:
             # Smooth sensor noise before measuring coverage. Restore local edge
             # contrast without binarising colour markers or their soft edges.
@@ -977,14 +1003,15 @@ class Cleaner:
 
         gate = kernels.hysteresis(np.ascontiguousarray(alpha), lo, hi)
         if p.gate_dilate > 1:
-            gate = cv2.dilate(gate, cv2.getStructuringElement(
-                cv2.MORPH_ELLIPSE, (p.gate_dilate, p.gate_dilate)))
+            gate = cv2.dilate(
+                gate, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (p.gate_dilate, p.gate_dilate))
+            )
         gate = cv2.GaussianBlur(gate, (0, 0), 0.8)
         t_floor = 0.5 * lo / 255.0
         t_full = max(hi * 1.2 / 255.0, 0.14)
         if scan:
             tone = _scan_density(alpha, lo, hi, p.gamma)
-            gate = cv2.multiply(gate, tone, scale=1./255)
+            gate = cv2.multiply(gate, tone, scale=1. / 255)
             return self._verify(board, kernels.compose(norm, alpha, gate, 0., .01, 1., mode), exclude)
         return kernels.compose(np.ascontiguousarray(norm), np.ascontiguousarray(alpha),
                                np.ascontiguousarray(gate), t_floor, t_full, p.gamma, mode)
@@ -999,7 +1026,7 @@ class FrameStack:
     def __init__(self, n: int = 4, tol: float = 0.5, rolling: bool = False):
         """n: how many pictures to average. tol: start again if a corner moves more than this (pixels)."""
         self.n, self.tol = n, tol
-        self.rolling = rolling   # Compare consecutive frames to tolerate gradual drift
+        self.rolling = rolling  # Compare consecutive frames to tolerate gradual drift
         self.reset()
 
     def reset(self) -> None:
@@ -1010,8 +1037,12 @@ class FrameStack:
 
     def add(self, board: np.ndarray, corners: np.ndarray) -> None:
         """Add the newest picture, and drop the oldest one if there are more than n."""
-        if (self.sum is None or self.sum.shape != board.shape or self.corners is None
-                or np.abs(corners - self.corners).max() > self.tol):
+        if (
+            self.sum is None
+            or self.sum.shape != board.shape
+            or self.corners is None
+            or np.abs(corners - self.corners).max() > self.tol
+        ):
             self.reset()
             self.corners = np.array(corners, np.float32)
             self.sum = np.zeros(board.shape, np.uint16)
@@ -1048,8 +1079,9 @@ class StrokeHistory:
         """A person covers this part now, so forget what was seen there."""
         if self.previous is None or mask is None:
             return
-        small = cv2.resize(np.float32(mask), self.previous[0].shape[1::-1],
-                           interpolation=cv2.INTER_AREA)
+        small = cv2.resize(
+            np.float32(mask), self.previous[0].shape[1::-1], interpolation=cv2.INTER_AREA
+        )
         self.visible[small > 0] = 0
 
     def update(self, scan, corners):
@@ -1104,9 +1136,12 @@ class SensorStack(FrameStack):
     def add(self, frame: np.ndarray, corners: np.ndarray) -> None:
         """Keep only the part of the camera picture with the board in it."""
         low, high = corners.min(axis=0), corners.max(axis=0)
-        if (self.origin is None or np.abs(corners - self.corners).max() > self.tol
-                or (low - self.origin < 3).any()
-                or (high - self.origin + 3 >= self.sum.shape[1::-1]).any()):
+        if (
+            self.origin is None
+            or np.abs(corners - self.corners).max() > self.tol
+            or (low - self.origin < 3).any()
+            or (high - self.origin + 3 >= self.sum.shape[1::-1]).any()
+        ):
             self.reset()
             origin = np.maximum(0, np.floor(low).astype(int) - 12)
             right, bottom = np.ceil(high).astype(int) + 12
@@ -1222,7 +1257,9 @@ def deblur(board: np.ndarray, native: tuple[int, int], sigma: float = 1.2,
     small = cv2.resize(board, native, interpolation=cv2.INTER_AREA).astype(np.float32) + 1.0
     est = small.copy()
     for _ in range(iterations):
-        est *= cv2.GaussianBlur(small / (cv2.GaussianBlur(est, (0, 0), sigma) + 1e-3), (0, 0), sigma)
+        est *= cv2.GaussianBlur(
+            small / (cv2.GaussianBlur(est, (0, 0), sigma) + 1e-3), (0, 0), sigma
+        )
     out = np.clip(est - 1.0, 0, 255).astype(np.uint8)
     return cv2.resize(out, (board.shape[1], board.shape[0]), interpolation=cv2.INTER_CUBIC)
 

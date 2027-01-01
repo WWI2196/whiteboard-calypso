@@ -1,4 +1,5 @@
 """Far-mode extras: board-likeness ranking in busy rooms, multi-frame stacking."""
+
 import cv2
 import numpy as np
 import pytest
@@ -45,7 +46,7 @@ def test_likeness_orders_board_door_poster_window():
 
 def test_known_aspect_prefers_the_right_shape():
     g = np.full((600, 800), 230, np.uint8)
-    wide = np.float32([[100, 100], [500, 100], [500, 300], [100, 300]])     # 2:1
+    wide = np.float32([[100, 100], [500, 100], [500, 300], [100, 300]])  # 2:1
     ref = 230.0
     assert board_likeness(g, wide, ref, aspect=2.0) > 3 * board_likeness(g, wide, ref, aspect=0.5)
 
@@ -58,10 +59,10 @@ def test_stack_cuts_noise_and_restarts_when_the_board_moves():
     for _ in range(4):
         st.add(np.clip(clean + rng.normal(0, 10, clean.shape), 0, 255).astype(np.uint8), c)
     assert len(st.frames) == 4
-    assert np.std(st.mean().astype(float) - clean) < 6.5          # ~10 / sqrt(4) = 5
-    st.add(clean, c)                                                # oldest frame drops out
+    assert np.std(st.mean().astype(float) - clean) < 6.5  # ~10 / sqrt(4) = 5
+    st.add(clean, c)  # oldest frame drops out
     assert len(st.frames) == 4
-    st.add(clean, c + 2)                                            # board moved: start over
+    st.add(clean, c + 2)  # board moved: start over
     assert len(st.frames) == 1 and np.array_equal(st.mean(), clean)
 
 
@@ -83,7 +84,9 @@ def test_stacking_keeps_strokes_on_a_far_dim_board(noise):
     q = quad(900, 520, 320)
     size = (800, 600)
     truth = cv2.resize(ink_mask().astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
-    frames = [render(q, markers=False, seed=s, noise=noise, exposure=0.6, glare=False) for s in range(8)]
+    frames = [
+        render(q, markers=False, seed=s, noise=noise, exposure=0.6, glare=False) for s in range(8)
+    ]
     st = FrameStack(8)
     for sc in frames:
         st.add(warp_board(sc.frame, sc.corners, size), frames[0].corners)

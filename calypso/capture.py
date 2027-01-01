@@ -8,6 +8,7 @@ Adapted from clemuuuu/Whiteboard_scanner's Stream class (MIT, credited).
 Video files are read frame by frame by default, so a recorded test clip gives the same
 result every run.
 """
+
 from __future__ import annotations
 
 import platform
@@ -33,6 +34,7 @@ class LiveCamera:
 
     It reads in its own thread, at the same time as the processing. A slow computer skips
     pictures, so no queue builds up and the delay does not grow."""
+
     is_live = True
 
     def __init__(self, spec: int | str, width: int = 1920, height: int = 1080, fps: int = 30):
@@ -83,7 +85,8 @@ class LiveCamera:
                 ok, f = self.cap.retrieve()
             if not ok or f is None:
                 failures += 1
-                if failures >= 40:  # Reconnect after approximately 2 s without a frame
+                # Retry the connection after about two seconds without a frame.
+                if failures >= 40:
                     self.cap.release()
                     time.sleep(0.5)
                     self.cap = self._open()
@@ -140,6 +143,7 @@ class LiveCamera:
 class VideoFile:
     """Every frame in order (realtime=False), or paced like a live camera (realtime=True,
     skipping frames when processing is slower than the video)."""
+
     is_live = False
 
     def __init__(self, path: str, realtime: bool = False, loop: bool = False):
@@ -182,6 +186,7 @@ class VideoFile:
 
 class StillImage:
     """One photo, used as if it were a camera."""
+
     is_live = False
     fps = 0.0
 
@@ -221,6 +226,7 @@ def open_source(spec: str, width: int = 1920, height: int = 1080, realtime: bool
             names = ", ".join(name for _, name in cameras()) or "none found"
             raise SystemExit(f"No file and no camera called {spec}. Cameras: {names}")
         return open_source(str(index), width, height)
-    cam = LiveCamera(spec, width, height)  # http://..., rtsp://...
+    # Network streams use the same capture thread as local cameras.
+    cam = LiveCamera(spec, width, height)
     cam.wait_first(timeout=10.0)
     return cam

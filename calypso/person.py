@@ -7,6 +7,7 @@ is trained here. Cite: MediaPipe Image Segmenter, selfie_multiclass_256x256 (Goo
 Install with `uv sync --extra person`, download the model once with `calypso models`,
 then run with `--segmenter`. Without it, Calypso relies on StableBoard's motion logic alone.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -20,8 +21,10 @@ import numpy as np
 from .geometry import shrink
 
 MODEL_NAME = "selfie_multiclass_256x256.tflite"
-MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/"
-             "selfie_multiclass_256x256/float32/latest/" + MODEL_NAME)
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/image_segmenter/"
+    "selfie_multiclass_256x256/float32/latest/" + MODEL_NAME
+)
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 
 
@@ -78,7 +81,7 @@ def board_in_shadow(mask: np.ndarray, raw: np.ndarray, kept: np.ndarray) -> np.n
     if not w or len(bare) < 50:
         return None
     paper = np.maximum(np.percentile(bare, 60, axis=0), 1)
-    part = np.s_[y:y + h, x:x + w]
+    part = np.s_[y : y + h, x : x + w]
     small, old, inside = small[part], shrink(kept, size)[part], inside[part]
     # Identify smooth regions whose luminance matches bare board.
     disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -131,10 +134,14 @@ class PersonSegmenter:
             import mediapipe as mp
             from mediapipe.tasks.python import BaseOptions, vision
         except ImportError as exc:
-            raise RuntimeError("Person segmentation needs MediaPipe: run `uv run poe install-person`") from exc
+            raise RuntimeError(
+                "Person segmentation needs MediaPipe: run `uv run poe install-person`"
+            ) from exc
         model = Path(model) if model else MODEL_DIR / MODEL_NAME
         if not model.exists():
-            raise RuntimeError(f"Segmentation model not found at {model}; run `calypso models` once.")
+            raise RuntimeError(
+                f"Segmentation model not found at {model}; run `calypso models` once."
+            )
         self.mp = mp
         opts = vision.ImageSegmenterOptions(
             base_options=BaseOptions(model_asset_buffer=model.read_bytes()),
@@ -146,22 +153,29 @@ class PersonSegmenter:
         self.work_width = work_width
         self._t0 = time.monotonic()
         self._last_ts = -1
-        self.soft = None              # Soft foreground mask at work_width
-        self.last = None              # Previous foreground mask in camera pixels
+        self.soft = None  # Soft foreground mask at work_width
+        self.last = None  # Previous foreground mask in camera pixels
 
     def frame_mask(self, frame: np.ndarray) -> np.ndarray:
         """Person mask (bool) at frame size."""
         h, w = frame.shape[:2]
         sw = min(self.work_width, w)
-        small = cv2.cvtColor(shrink(frame, (sw, int(sw * h / w))),
-                             cv2.COLOR_BGR2RGB)
+        small = cv2.cvtColor(shrink(frame, (sw, int(sw * h / w))), cv2.COLOR_BGR2RGB)
         ts = int((time.monotonic() - self._t0) * 1000)
-        ts = max(ts, self._last_ts + 1)   # VIDEO mode needs strictly increasing timestamps
+        ts = max(
+            ts, self._last_ts + 1
+        )  # MediaPipe VIDEO mode requires strictly increasing timestamps
         self._last_ts = ts
         # Use one minus the model's per-pixel background confidence as foreground confidence.
-        res = self.seg.segment_for_video(self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=small), ts)
-        person = 1.0 - np.squeeze(res.confidence_masks[0].numpy_view())  # class 0 = background
-        mask, self.soft = refine_person(person, cv2.cvtColor(small, cv2.COLOR_RGB2BGR), self.threshold, soft=True)
+        res = self.seg.segment_for_video(
+            self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=small), ts
+        )
+        person = 1.0 - np.squeeze(
+            res.confidence_masks[0].numpy_view()
+        )  # Class 0 represents the background
+        mask, self.soft = refine_person(
+            person, cv2.cvtColor(small, cv2.COLOR_RGB2BGR), self.threshold, soft=True
+        )
         m = cv2.resize(mask, (w, h), interpolation=cv2.INTER_LINEAR)
         return cv2.dilate(m, self.kernel).astype(bool)
 
@@ -169,7 +183,9 @@ class PersonSegmenter:
         """Free the model."""
         self.seg.close()
 
-    def board_matte(self, frame_size: tuple[int, int], corners: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    def board_matte(
+        self, frame_size: tuple[int, int], corners: np.ndarray, size: tuple[int, int]
+    ) -> np.ndarray:
         """How much of each board pixel is the person (float, 0 to 1), from the last frame seen.
         The masks are wider than the person, to protect the board. This one is not."""
         from .track import warp_board
@@ -184,7 +200,9 @@ class PersonSegmenter:
         matte = cv2.GaussianBlur(np.maximum(matte, np.float32(holes)), (0, 0), 1.5)
         return cv2.resize(matte, size, interpolation=cv2.INTER_LINEAR)
 
-    def board_mask(self, frame: np.ndarray, corners: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    def board_mask(
+        self, frame: np.ndarray, corners: np.ndarray, size: tuple[int, int]
+    ) -> np.ndarray:
         """Person mask warped into rectified-board coordinates."""
         from .track import warp_board
         self.last = self.frame_mask(frame)

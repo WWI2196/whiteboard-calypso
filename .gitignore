@@ -9,12 +9,14 @@ dist/
 captures/
 models/
 *.csv
+
+# Generated calibration files, printable sheets and local TLS material.
 calypso_markers.png
-# Machine-specific calibration, printable sheets and local TLS keys.
 charuco.png
 cert.pem
 key.pem
 camera.json
+
 .DS_Store
 
 # Keep reference checkouts local. Track their credits and licence texts.

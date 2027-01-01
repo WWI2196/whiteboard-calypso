@@ -4,6 +4,7 @@ OpenCV's plane_tracker sample motivated checking a reference plane. Here the
 outline already supplies the homography. Compare ink in board coordinates so
 we can also recognise quarter-turns without matching features on a person.
 """
+
 from __future__ import annotations
 
 import cv2
@@ -21,7 +22,7 @@ def _ink(patch):
     return cv2.GaussianBlur(ink[5:-5, 5:-5], (5, 5), 1)
 
 
-INK = 1.5   # Observed luminance spread: about 1.8 for distant faint ink, up to 1.1 for blank paper
+INK = 1.5  # Observed luminance spread: about 1.8 for distant faint ink, up to 1.1 for blank paper
 
 
 def _same_writing(reference, patch):
@@ -54,10 +55,10 @@ class BoardReference:
         self.turns = 0
         self._until_check = 0
         self.same_board = False
-        self.steady = 0            # Frames tracked since the current lock
-        self.weak = False          # The current lock came from a low-confidence detection
-        self.cut = False           # The current outline extends beyond the image boundary
-        self.rival = 0            # Consecutive detections of a different candidate board
+        self.steady = 0  # Frames tracked since the current lock
+        self.weak = False  # The current lock came from a low-confidence detection
+        self.cut = False  # The current outline extends beyond the image boundary
+        self.rival = 0  # Consecutive detections of a different candidate board
 
     @staticmethod
     def inspect_surface(frame, corners, strict=False):
@@ -98,17 +99,17 @@ class BoardReference:
                 score = float(scores.max())
         if score >= self.in_place:
             return score, True
-        # Two separated, textured regions still in place contradict a
-        # camera move. They can veto a new pose but never supply corners.
+        # Agreement in two separated ink regions rejects a proposed camera move.
+        # Corner coordinates come from the detector.
         seen = []
         for y in (0, 34, 68, 102):
             for x in (0, 34, 68, 102):
-                ref = self.ink[y:y+32, x:x+32]
+                ref = self.ink[y : y + 32, x : x + 32]
                 if cv2.meanStdDev(ref)[1][0, 0] < 6:
                     continue
-                tile = held[y:y+32, x:x+32]
+                tile = held[y:y + 32, x:x + 32]
                 if cv2.matchTemplate(tile, ref, cv2.TM_CCOEFF_NORMED)[0, 0] > .88:
-                    if any(max(abs(x-u), abs(y-v)) >= 68 for u, v in seen):
+                    if any(max(abs(x - u), abs(y - v)) >= 68 for u, v in seen):
                         return score, True
                     seen.append((x, y))
         return score, False
@@ -146,8 +147,10 @@ class BoardReference:
         matched = False
         best_score = 0.0
         if self.ink.std() > INK and patch.std() > INK:
-            scores = [float(cv2.matchTemplate(np.rot90(patch, k), self.ink,
-                                               cv2.TM_CCOEFF_NORMED)[0, 0]) for k in range(4)]
+            scores = [
+                float(cv2.matchTemplate(np.rot90(patch, k), self.ink, cv2.TM_CCOEFF_NORMED)[0, 0])
+                for k in range(4)
+            ]
             turn = int(np.argmax(scores))
             best_score = scores[turn]
             if best_score > 0.72 and best_score - sorted(scores)[-2] > 0.12:
@@ -225,7 +228,10 @@ def writing_shift(new: np.ndarray, kept: np.ndarray, hidden: np.ndarray | None =
     is in front, letters would otherwise be cut into pieces that do not fit."""
     h, w = kept.shape[:2]
     size = 800, max(8, round(800 * h / w))
-    a, b = (cv2.GaussianBlur(cv2.cvtColor(shrink(x, size), cv2.COLOR_BGR2GRAY), (0, 0), 1) for x in (kept, new))
+    a, b = (
+        cv2.GaussianBlur(cv2.cvtColor(shrink(x, size), cv2.COLOR_BGR2GRAY), (0, 0), 1)
+        for x in (kept, new)
+    )
     mask = np.zeros_like(a)
     mask[8:-8, 8:-8] = 255
     if hidden is not None and hidden.any():
@@ -240,7 +246,7 @@ def writing_shift(new: np.ndarray, kept: np.ndarray, hidden: np.ndarray | None =
     end, ok, _ = cv2.calcOpticalFlowPyrLK(a, b, points, None, **look)
     back, valid, _ = cv2.calcOpticalFlowPyrLK(b, a, end, None, **look)
     good = (ok & valid).ravel().astype(bool) & (np.abs(points - back).max(axis=(1, 2)) < .5)
-    if good.sum() < max(12, .5 * len(points)):      # Erasure or unrelated writing
+    if good.sum() < max(12, .5 * len(points)):  # Erasure or unrelated writing
         return None
     a, b = points[good, 0], end[good, 0]
     if np.percentile(np.linalg.norm(a - b, axis=1), 80) < .3:
@@ -281,7 +287,9 @@ class PushedBoard:
     def _small(self, frame):
         """A grey copy, 960 pixels wide, with more contrast so pale writing counts too."""
         h, w = frame.shape[:2]
-        gray = cv2.cvtColor(shrink(frame, (self.WIDTH, round(self.WIDTH * h / w))), cv2.COLOR_BGR2GRAY)
+        gray = cv2.cvtColor(
+            shrink(frame, (self.WIDTH, round(self.WIDTH * h / w))), cv2.COLOR_BGR2GRAY
+        )
         return cv2.createCLAHE(3, (8, 8)).apply(cv2.GaussianBlur(gray, (0, 0), 1))
 
     def remember(self, frame, corners, person) -> None:
@@ -326,7 +334,7 @@ class PushedBoard:
                 continue
             cv2.circle(score, at, 6, -1, -1)
             end = x0 + at[0] + n, y0 + at[1] + n
-            if best - score.max() > .05 and not hidden[end[1], end[0]]:      # Reject a match when another location scores nearly as well
+            if best - score.max() > .05 and not hidden[end[1], end[0]]:  # Reject a match when another location scores nearly as well
                 a.append((x, y))
                 b.append(end)
         return np.float64(a).reshape(-1, 2), np.float64(b).reshape(-1, 2)
@@ -340,7 +348,7 @@ class PushedBoard:
         after = self._small(frame)
         a, b = self._match(before, after, points, self._hidden(person, after.shape, 15))
         scale = frame.shape[1] / self.WIDTH
-        moved = slide_and_turn(a, b, q, after.shape[::-1], None if K is None else np.diag([1/scale, 1/scale, 1]) @ K)
+        moved = slide_and_turn(a, b, q, after.shape[::-1], None if K is None else np.diag([1 / scale, 1 / scale, 1]) @ K)
         last, self._last = self._last, moved
         if moved is None or last is None or max_corner_distance(moved, last) > 6:
             return None
@@ -366,8 +374,12 @@ def slide_and_turn(a, b, corners, size, K=None):
     def seen(move, p):
         """Points p of the board in the picture after (sideways, closer, turn, down)."""
         c, s = np.cos(move[2]), np.sin(move[2])
-        x = (np.outer(p[:, 0] * c + move[0], B[:, 0]) + np.outer(p[:, 1] + move[3], B[:, 1])
-             + np.outer(p[:, 0] * s + move[1], out) + B[:, 2]) @ K.T
+        x = (
+            np.outer(p[:, 0] * c + move[0], B[:, 0])
+            + np.outer(p[:, 1] + move[3], B[:, 1])
+            + np.outer(p[:, 0] * s + move[1], out)
+            + B[:, 2]
+        ) @ K.T
         return x[:, :2] / x[:, 2:]
 
     def solve(use, move=(0., 0., 0., 0.)):

@@ -1,4 +1,5 @@
 """Fine-stroke contrast and reading strip regressions."""
+
 import cv2
 import numpy as np
 import pytest
@@ -43,14 +44,14 @@ def test_small_pen_separation_in_dim_light():
 @pytest.mark.parametrize("dark", [False, True])
 def test_local_reading_strip_selects_fine_line_and_leaves_saved_board_alone(dark):
     board = np.full((480, 720, 3), 255, np.uint8)
-    cv2.putText(board, 'Marker', (120, 120), 0, 2, (45,)*3, 6)
-    cv2.putText(board, 'fine writing', (380, 380), 0, .6, (24,)*3, 1, cv2.LINE_AA)
+    cv2.putText(board, 'Marker', (120, 120), 0, 2, (45,) * 3, 6)
+    cv2.putText(board, 'fine writing', (380, 380), 0, .6, (24,) * 3, 1, cv2.LINE_AA)
     image = frame_board(255 - board if dark else board)
     before = image.copy()
     out, (x, y), (w, h) = reading_strip(image)
     assert .48 < x < .78 and .72 < y < .83
     assert out.shape[1] == w and out.shape[0] > h
-    assert np.ptp(out[h + 5:, w//2 - 80:w//2 + 80]) > 90
+    assert np.ptp(out[h + 5:, w // 2 - 80:w // 2 + 80]) > 90
     assert np.array_equal(before, image)
 
 
@@ -75,33 +76,33 @@ def test_full_cover_cannot_switch_to_unrelated_rectangle(monkeypatch, lose_outli
     other = q + np.float32([395, 80])
     blank = np.full((400, 800, 3), 48, np.uint8)
     page = np.full((190, 300, 3), 181, np.uint8)
-    cv2.putText(page, 'Camera', (24, 65), 0, 1.3, (15,)*3, 4)
-    cv2.putText(page, '809', (165, 142), 0, 1.2, (20,)*3, 3)
+    cv2.putText(page, 'Camera', (24, 65), 0, 1.3, (15,) * 3, 4)
+    cv2.putText(page, '809', (165, 142), 0, 1.2, (20,) * 3, 3)
     clear = blank.copy()
     clear[55:245, 40:340] = page
     candidate = Detection(q, 'edges', score=.97)
     monkeypatch.setattr(p.finder, "find", lambda f, prior: candidate)
     for i in range(8):
-        p.process(clear, now=i/8)
+        p.process(clear, now=i / 8)
     saved = p.stable.board.copy()
     if lose_outline:
         candidate = None
         for i in range(7):
-            p.process(blank, now=1+i/8)
+            p.process(blank, now=1 + i / 8)
         assert p.tracker.corners is None
     covered = blank.copy()
     covered[135:325, 435:735] = 165
-    cv2.putText(covered, 'Other', (460, 257), 0, 1.5, (70,)*3, 3)
+    cv2.putText(covered, 'Other', (460, 257), 0, 1.5, (70,) * 3, 3)
     candidate = Detection(other, 'edges', score=.95)
     for i in range(95):
-        r = p.process(covered, now=2+i/8)
+        r = p.process(covered, now=2 + i / 8)
         assert r.status in ('occluded', 'lost')
         assert p.tracker.locks == 1
         assert np.array_equal(saved, r.board_view)
     # The same physical shift is valid as soon as the writing matches.
     covered[135:325, 435:735] = page
     for i in range(3):
-        r = p.process(covered, now=15+i/8)
+        r = p.process(covered, now=15 + i / 8)
     assert p.tracker.locks == 2
     assert np.allclose(r.corners, other)
 
@@ -144,7 +145,7 @@ def test_uncertain_lens_after_cropping_keeps_the_sheet_in_landscape():
     q = np.float32([[265, 202], [537, 146], [632, 314], [328, 379]])
     resolution = (960, 540)
     w, h = ShapeLock().update(q, 1, resolution)
-    assert 1.35 < w/h < 1.6
+    assert 1.35 < w / h < 1.6
     assert board_pose(q, resolution).source == 'assumed'
     measured = board_pose(q, resolution, camera_matrix(3128, resolution))
     assert measured.source == 'calibrated' and measured.focal == 3128

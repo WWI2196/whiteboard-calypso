@@ -1,4 +1,5 @@
 """Distant pen evaluation with subpixel ground truth, colour and navigation."""
+
 import cv2
 import numpy as np
 import pytest
@@ -14,12 +15,12 @@ def samples():
         for blur in (.68, .85, 1.05):
             for size in (.22, .29, .36):
                 ink = np.zeros((400, 920), np.uint8)
-                cv2.putText(ink, text, (155, 308), i % 2 * 2, 4*size, 255, 2, cv2.LINE_AA)
+                cv2.putText(ink, text, (155, 308), i % 2 * 2, 4 * size, 255, 2, cv2.LINE_AA)
                 page = np.full_like(ink, 105)
                 cv2.putText(page, 'ABC', (200, 130), 0, 4, 15, 12)
-                data = cv2.resize(page - ink * (13/255), (230, 100), interpolation=cv2.INTER_AREA)
+                data = cv2.resize(page - ink * (13 / 255), (230, 100), interpolation=cv2.INTER_AREA)
                 data = cv2.GaussianBlur(data, (0, 0), blur)
-                data += np.random.default_rng(221+i).normal(0, .20, data.shape)
+                data += np.random.default_rng(221 + i).normal(0, .20, data.shape)
                 yield cv2.cvtColor(np.float32(data), cv2.COLOR_GRAY2BGR), ink
 
 
@@ -28,12 +29,12 @@ def uneven_samples():
         for blur in (.62, .9, 1.11):
             for size in (.21, .26, .3, .4):
                 ink = np.zeros((800, 1220), np.uint8)
-                cv2.putText(ink, text, (185, 545), 3, 4*size, 255, 2, cv2.LINE_AA)
+                cv2.putText(ink, text, (185, 545), 3, 4 * size, 255, 2, cv2.LINE_AA)
                 page = np.tile(np.linspace(98, 150, 1220, dtype=np.uint8), (800, 1))
                 cv2.putText(page, 'Marker', (233, 194), 0, 5, 33, 12)
-                data = cv2.resize(page - ink * (14/255), (305, 200), interpolation=cv2.INTER_AREA)
+                data = cv2.resize(page - ink * (14 / 255), (305, 200), interpolation=cv2.INTER_AREA)
                 data = cv2.GaussianBlur(data, (0, 0), blur)
-                data += np.random.default_rng(89+i).normal(0, .28, data.shape)
+                data += np.random.default_rng(89 + i).normal(0, .28, data.shape)
                 yield cv2.cvtColor(np.float32(data), cv2.COLOR_GRAY2BGR), ink
 
 
@@ -43,12 +44,14 @@ def small_font_samples():
     for i, text in enumerate(('x=1/2', 'uv 9.4', 'fine pen', '372 Hz')):
         for blur in (.63, .9, 1.07):
             ink = np.zeros((504, 1112), np.uint8)
-            cv2.putText(ink, text, (135, 341), cv2.FONT_HERSHEY_COMPLEX_SMALL, 1.5, 255, 2, cv2.LINE_AA)
+            cv2.putText(
+                ink, text, (135, 341), cv2.FONT_HERSHEY_COMPLEX_SMALL, 1.5, 255, 2, cv2.LINE_AA
+            )
             page = np.full_like(ink, 113)
             cv2.putText(page, 'A', (420, 144), 0, 4, 15, 12)
-            data = cv2.resize(page - ink * (12/255), (278, 126), interpolation=cv2.INTER_AREA)
+            data = cv2.resize(page - ink * (12 / 255), (278, 126), interpolation=cv2.INTER_AREA)
             data = cv2.GaussianBlur(data, (0, 0), blur)
-            data += np.random.default_rng(731+i).normal(0, .24, data.shape)
+            data += np.random.default_rng(731 + i).normal(0, .24, data.shape)
             yield cv2.cvtColor(np.float32(data), cv2.COLOR_GRAY2BGR), ink
 
 
@@ -67,8 +70,8 @@ def test_fractional_coverage_preserves_cores_and_opens_gaps(cases, contrast):
         for scan in (base, refined):
             out = cv2.resize(scan[:, :, 0], ink.shape[::-1], interpolation=cv2.INTER_CUBIC)
             core = out[ink > 180]
-            pair.append(((core < 170).mean(), (out[gaps] < 170).mean(), out[gaps].mean()-core.mean()))
-            assert (out[2*h:2*h+20] < 220).mean() < .001
+            pair.append(((core < 170).mean(), (out[gaps] < 170).mean(), out[gaps].mean() - core.mean()))
+            assert (out[2 * h:2 * h + 20] < 220).mean() < .001
         scores.append(pair)
     before, after = np.mean(scores, axis=0)
     assert after[0] > .90 and after[0] > before[0] - .01
@@ -94,8 +97,8 @@ def test_excluded_strokes_and_colour_keep_the_original_interpolation():
 def test_line_navigation_separates_columns_and_wraps(dark):
     page = np.full((360, 600, 3), 255, np.uint8)
     for pos, text in (((60, 70), 'Start'), ((40, 230), 'left'), ((380, 236), 'right')):
-        cv2.putText(page, text, pos, 0, .78, (44,)*3, 2, cv2.LINE_AA)
-    image = frame_board(255-page if dark else page)
+        cv2.putText(page, text, pos, 0, .78, (44,) * 3, 2, cv2.LINE_AA)
+    image = frame_board(255 - page if dark else page)
     assert len(reading_lines(image)) == 3
     first = step_line(image, (.75, .65), 1)
     assert first[1] < .25 and step_line(image, first, -1)[0] > .6

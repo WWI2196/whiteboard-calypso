@@ -1,4 +1,5 @@
 """Deblurring a board the camera sees small (found live: pen writing on A4 at 1.5 m)."""
+
 import cv2
 import numpy as np
 from scenes import QUAD_30
@@ -28,7 +29,7 @@ def test_deblur_brings_small_writing_closer_to_the_truth():
 
 
 def test_deblur_only_for_a_board_the_camera_sees_small():
-    assert native_size(QUAD_30, SIZE) is None                      # ~1000 px wide: not limited
+    assert native_size(QUAD_30, SIZE) is None  # ~1000 px wide: not limited
     small = np.float32([[850, 580], [1150, 575], [1160, 770], [845, 780]])
     w, h = native_size(small, SIZE)
     assert 300 <= w <= 320 and abs(w / h - SIZE[0] / SIZE[1]) < 0.02

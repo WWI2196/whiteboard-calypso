@@ -11,6 +11,7 @@ ShapeLock    decides the output size once per lock: from the measured board if k
              otherwise from the Zhang & He aspect estimate (median over the first frames),
              then keeps it fixed so the board image doesn't change size while you watch.
 """
+
 from __future__ import annotations
 
 from collections import deque
@@ -40,8 +41,8 @@ class Tracker:
     hold_frames keep the last corners this long when detection fails.
     """
 
-    ACQUIRE = 3                    # agreeing detections needed for the first lock
-    STEADY = 90                    # Consecutive frames required to replace a stale lock (about 3 s)
+    ACQUIRE = 3  # Consistent detections needed for the first lock
+    STEADY = 90  # Consecutive frames required to replace a stale lock (about 3 s)
 
     def __init__(self, jump_frac: float = 0.04, confirm: int = 5, alpha_still: float = 0.15,
                  alpha_move: float = 0.6, hold_frames: int = 150, fixed_camera: bool = True):
@@ -51,13 +52,13 @@ class Tracker:
         self.alpha_still, self.alpha_move = alpha_still, alpha_move
         self.hold_frames = hold_frames
         self.corners: np.ndarray | None = None
-        self.locks = 0             # increments on every new lock (consumers reset on change)
+        self.locks = 0  # Consumers reset when the lock counter changes
         self._initial = deque(maxlen=9)
         self._pending = deque(maxlen=max(self.ACQUIRE, confirm))
         self._missed = 0
-        self._steady: np.ndarray | None = None   # Rejected candidate observed repeatedly
+        self._steady: np.ndarray | None = None  # Rejected candidate observed repeatedly
         self._steady_n = 0
-        self.last_jitter = 0.0     # Movement of the smoothed corners in frame pixels
+        self.last_jitter = 0.0  # Movement of the smoothed corners in frame pixels
 
     def reset(self) -> None:
         """Forget the board and start again."""
@@ -89,9 +90,11 @@ class Tracker:
         median = np.median(quads, axis=0)
         diag = quad_diagonal(median)
         centres = quads.mean(axis=1)
-        if (np.linalg.norm(centres - median.mean(axis=0), axis=1).max() > 0.05 * diag
-                or np.linalg.norm(quads - median, axis=2).max() > 0.13 * diag
-                or not cv2.isContourConvex(median)):
+        if (
+            np.linalg.norm(centres - median.mean(axis=0), axis=1).max() > 0.05 * diag
+            or np.linalg.norm(quads - median, axis=2).max() > 0.13 * diag
+            or not cv2.isContourConvex(median)
+        ):
             return None
         return median
 
@@ -108,7 +111,9 @@ class Tracker:
         """
         self.last_jitter = 0.0
         if self.corners is None and self.fixed_camera:
-            self._initial.append(np.array(detected, np.float32) if visible_ink and detected is not None else None)
+            self._initial.append(
+                np.array(detected, np.float32) if visible_ink and detected is not None else None
+            )
         # Retain the last corners for the hold period when detection fails.
         if detected is None:
             self._pending.clear()
@@ -129,7 +134,8 @@ class Tracker:
                 while len(self._pending) > self.ACQUIRE:
                     self._pending.popleft()
                 if len(self._pending) < self.ACQUIRE or any(
-                        max_corner_distance(q, detected) > tolerance for q in self._pending):
+                    max_corner_distance(q, detected) > tolerance for q in self._pending
+                ):
                     if initial and self.fixed_camera and visible_ink:
                         consensus = self._initial_consensus()
                         if consensus is not None:
@@ -209,13 +215,14 @@ def _area(q: np.ndarray) -> float:
 class CameraMonitor:
     """Returns 'ok', 'black' or 'moved' per frame (adapted from clemuuuu, MIT)."""
 
-    def __init__(self, width: int = 320, shift_frac: float = 0.012, n_confirm: int = 4,
-                 every: int = 3):
+    def __init__(
+        self, width: int = 320, shift_frac: float = 0.012, n_confirm: int = 4, every: int = 3
+    ):
         """shift_frac: a smaller move than this share of the picture width does not count."""
         self.width = width
-        self.threshold = shift_frac * width   # pixels of the small image
+        self.threshold = shift_frac * width  # Motion threshold in downsampled pixels
         self.n_confirm = n_confirm
-        self.every = every                    # Interval between motion checks, in frames
+        self.every = every  # Interval between motion checks, in frames
         self.ref = None
         self.window = None
         self.shifts: deque = deque(maxlen=n_confirm)
@@ -288,7 +295,7 @@ class ShapeLock:
         self._lock_id = -1
         self.aspect: float | None = self.fixed_aspect
         self.source = "board size" if self.fixed_aspect else "estimating"
-        self.K: np.ndarray | None = None      # calibrated camera matrix, if any
+        self.K: np.ndarray | None = None  # Camera matrix from lens calibration, when present
 
     def update(self, corners: np.ndarray, lock_id: int, image_size) -> tuple[int, int]:
         """Board image size (w, h), both multiples of 8. Later stages shrink by 4 and 8,
@@ -370,5 +377,6 @@ def warp_board(frame: np.ndarray, corners: np.ndarray, size: tuple[int, int],
     H = cv2.getPerspectiveTransform(np.asarray(corners, np.float32), dst)
     # Sample the input at each output pixel using bilinear interpolation.
     # Inverse mapping avoids the gaps that forward mapping can leave.
-    return cv2.warpPerspective(frame, H, (w, h), flags=interpolation,
-                               borderMode=cv2.BORDER_REPLICATE)
+    return cv2.warpPerspective(
+        frame, H, (w, h), flags=interpolation, borderMode=cv2.BORDER_REPLICATE
+    )

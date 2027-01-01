@@ -1,5 +1,6 @@
 """Problems seen on a live camera in a real room: a cupboard and a curtain taken for the board,
 a board darker than the ceiling, a board running out of the picture, a lamp's reflection."""
+
 from types import SimpleNamespace
 
 import cv2
@@ -18,13 +19,19 @@ def _room(shift=0, board=True, noise=0):
     img = np.full((1080, 1920, 3), (80, 95, 100), np.uint8)
     cv2.fillPoly(img, [np.int32([[0, 0], [1920, 0], [1920, 330], [0, 560]])], (205, 210, 212))
     cv2.fillPoly(img, [np.int32([[120, 110], [420, 200], [410, 760], [90, 700]])], (25, 38, 95))
-    corners = np.float32([[900, 420], [1700, 300], [1690, 960], [915, 900]]) + np.float32([shift, 0])
+    corners = np.float32([[900, 420], [1700, 300], [1690, 960], [915, 900]]) + np.float32(
+        [shift, 0]
+    )
     if board:
         flat = np.full((600, 800, 3), (150, 138, 132), np.uint8)
         for i in range(4):
-            cv2.putText(flat, "Stereo vision", (90, 150 + 110 * i), 0, 2.2, (95, 60, 45), 5, cv2.LINE_AA)
+            cv2.putText(
+                flat, "Stereo vision", (90, 150 + 110 * i), 0, 2.2, (95, 60, 45), 5, cv2.LINE_AA
+            )
         cv2.rectangle(flat, (0, 0), (799, 599), (70, 70, 70), 10)
-        m = cv2.getPerspectiveTransform(np.float32([[0, 0], [800, 0], [800, 600], [0, 600]]), corners)
+        m = cv2.getPerspectiveTransform(
+            np.float32([[0, 0], [800, 0], [800, 600], [0, 600]]), corners
+        )
         mask = cv2.warpPerspective(np.full((600, 800), 255, np.uint8), m, (1920, 1080))
         img[mask > 127] = cv2.warpPerspective(flat, m, (1920, 1080))[mask > 127]
     img = cv2.GaussianBlur(img, (0, 0), 1)
@@ -53,7 +60,7 @@ def test_board_darker_than_the_ceiling():
 
 
 def test_cut_off_board_locks_and_asks_for_a_turn():
-    img, _ = _room(shift=260)          # Right edge extends 30 px outside the frame
+    img, _ = _room(shift=260)  # Right edge extends 30 px outside the frame
     p = _pipeline()
     for i in range(40):
         r = p.process(_room(shift=260, noise=i + 1)[0], now=i / 30)
@@ -71,7 +78,7 @@ def test_cut_off_board_locks_and_asks_for_a_turn():
     ([[500, 200], [1919, 200], [1919, 800], [500, 800]], "right"),
     ([[500, 0], [1500, 0], [1500, 800], [500, 800]], "top"),
     ([[500, 200], [1500, 200], [1500, 800], [500, 800]], None),
-    ([[200, 200], [900, 200], [900, 900], [3, 900]], "left"),   # one corner
+    ([[200, 200], [900, 200], [900, 900], [3, 900]], "left"),  # one corner
 ])
 def test_cut_side(quad, side):
     assert cut_side(np.float32(quad), 1920, 1080) == side
@@ -85,9 +92,9 @@ def test_board_with_one_corner_at_the_edge_of_the_picture():
 
 def test_lamp_reflection_and_frame_leave_no_ink():
     b = np.full((1200, 1600, 3), (150, 138, 132), np.uint8)
-    b[:, :22] = 215                                               # metal frame
+    b[:, :22] = 215  # metal frame
     y, x = np.mgrid[:1200, :1600]
-    lamp = np.exp(-((x - 1000) ** 2 + (y - 140) ** 2) / (2 * 45 ** 2))[:, :, None]
+    lamp = np.exp(-((x - 1000) ** 2 + (y - 140) ** 2) / (2 * 45**2))[:, :, None]
     b = np.uint8(np.clip(b + 260 * lamp, 0, 255))
     cv2.putText(b, "Stereo vision", (300, 700), 0, 3, (95, 60, 45), 6, cv2.LINE_AA)
     out = Cleaner("scan")(cv2.GaussianBlur(b, (0, 0), 1.5)).min(axis=2) < 200
@@ -106,7 +113,7 @@ def test_still_picture_skips_the_search_and_movement_does_not():
     calls.clear()
     for i in range(20, 50):
         p.process(_room(noise=i + 1)[0], now=i / 30)
-    assert len(calls) <= 8                                        # every 6th frame
+    assert len(calls) <= 8  # every 6th frame
     s = StillPicture()
     img, _ = _room()
     s.check(img)
@@ -119,23 +126,28 @@ def test_an_outline_along_the_rail_of_a_stand_is_moved_to_the_board():
     """On a real board on a stand the finder ran the bottom edge along the bright rail below it."""
     img = np.full((483, 640), 40, np.uint8)
     board = np.float32([[43, 111], [326, 76], [325, 342], [20, 330]])
-    cv2.fillPoly(img, [np.int32([[329, 120], [340, 120], [343, 483], [332, 483]])], 200)     # post
-    cv2.fillPoly(img, [np.int32([[14, 358], [332, 367], [332, 379], [14, 370]])], 200)       # rail
+    cv2.fillPoly(img, [np.int32([[329, 120], [340, 120], [343, 483], [332, 483]])], 200)  # post
+    cv2.fillPoly(img, [np.int32([[14, 358], [332, 367], [332, 379], [14, 370]])], 200)  # rail
     cv2.fillPoly(img, [np.int32(board)], 215)
     img = cv2.GaussianBlur(img, (5, 5), 0)
     along_the_rail = np.float32([[43, 111], [321, 76], [342, 380], [21, 316]])
     found, _ = edges._trim(img, along_the_rail)
-    assert np.abs(found - board).max() < 10                 # Full-resolution edge refinement reduces the previous 38 px error
+    assert np.abs(found - board).max() < 10  # Full-resolution edge refinement reduces the previous 38 px error
     assert edges._trim(img, board) is None
-    cv2.ellipse(img, (200, 340), (70, 110), 0, 0, 360, 50, -1)      # somebody in front of the bottom edge
+    cv2.ellipse(
+        img, (200, 340), (70, 110), 0, 0, 360, 50, -1
+    )  # somebody in front of the bottom edge
     assert edges._trim(img, board) is None
 
 
 def test_board_is_shown_in_the_light_of_the_room():
     board = np.full((40, 60, 3), 250, np.uint8)
-    white, dim, warm = (room_light(board, np.float32(c))[0, 0] for c in ((250, 250, 250), (90, 90, 90), (150, 190, 220)))
+    white, dim, warm = (
+        room_light(board, np.float32(c))[0, 0]
+        for c in ((250, 250, 250), (90, 90, 90), (150, 190, 220))
+    )
     assert (white == 250).all() and 170 < dim[0] < 200
-    assert warm[2] > warm[1] > warm[0] > 170                # Preserve a small amount of the reflection
+    assert warm[2] > warm[1] > warm[0] > 170  # Preserve a small amount of the reflection
 
 
 def _written(blur=0., contrast=1., width=3):
@@ -156,7 +168,7 @@ def test_look_adapts_to_haze_but_leaves_a_good_picture_alone():
     good, hazy = _written(), _written(contrast=.3)
     light = np.full_like(good, 225)
     assert pen_look(good, light)[1] > pen_look(_written(blur=1.8), light)[1] + .1
-    assert pen_look(_written(width=12), light)[1] > .34        # Do not classify a wide stroke as defocus
+    assert pen_look(_written(width=12), light)[1] > .34  # Do not classify a wide stroke as defocus
     assert pen_look(light, light) is None
     plain = 1 - np.percentile(natural(good, light), 3) / 250
     assert abs(_drawn(good) - plain) < .02
@@ -181,7 +193,7 @@ def test_outline_does_not_jump_to_the_post_beside_the_board():
         return q
 
     assert outline(board, post) is board
-    inside = board + np.float32([[0, 0], [-24, 2], [-24, 0], [0, 0]])       # its right side is no edge
+    inside = board + np.float32([[0, 0], [-24, 2], [-24, 0], [0, 0]])  # its right side is no edge
     assert np.abs(outline(inside, board, 10) - board).max() < 1
 
 
@@ -190,9 +202,11 @@ def test_corner_left_on_the_stand_is_pulled_in(monkeypatch):
     frame, corners = _room()
     wrong = corners.copy()
     wrong[3] += (-28, 6)
-    monkeypatch.setattr(p._view, "same", lambda *a: True)       # the picture as such looks the same
+    monkeypatch.setattr(
+        p._view, "same", lambda *a: True
+    )  # Stub the image comparison to agree with the reference
     p._view.changed = 1
-    det = SimpleNamespace(corners=corners, score=.9, weak=False)      # A stable pose with residual alignment error
+    det = SimpleNamespace(corners=corners, score=.9, weak=False)  # A stable pose with residual alignment error
 
     def outline(frames=20):
         p._finds.clear()
@@ -203,7 +217,7 @@ def test_corner_left_on_the_stand_is_pulled_in(monkeypatch):
         return wrong
 
     assert np.abs(outline() - corners).max() < 1
-    monkeypatch.setattr(p, "_covered", lambda q: True)          # Retain the corner while it may be occluded
+    monkeypatch.setattr(p, "_covered", lambda q: True)  # Retain the corner while it may be occluded
     assert outline() is wrong
     monkeypatch.undo()
 
@@ -226,7 +240,7 @@ def test_shadow_beside_an_arm_is_board_but_a_grey_shirt_is_not(light):
 def test_hard_shadow_of_an_arm_is_not_a_drawing_but_a_drawing_stays():
     """Under one lamp the shadow was less than half as bright as the board and came out as grey streaks."""
     kept = np.full((542, 687, 3), 250, np.uint8)
-    cv2.rectangle(kept, (450, 60), (560, 170), (40, 40, 40), -1)            # Filled drawing present in the reference sample
+    cv2.rectangle(kept, (450, 60), (560, 170), (40, 40, 40), -1)  # Filled drawing present in the reference sample
     board = np.uint8(kept * .82)
     board[250:, 200:265] = np.uint8(board[250:, 200:265] * .35)
     board = cv2.GaussianBlur(board, (0, 0), 1)

@@ -1,4 +1,5 @@
 """Continuity checks for distant ink, presenters and unreliable borders."""
+
 import cv2
 import numpy as np
 import pytest
@@ -43,7 +44,7 @@ def test_steady_writing_survives_border_noise_and_brief_detector_losses(monkeypa
         r = pipe.process(f, i / 8)
         if i >= 5:
             assert r.status == "tracking"
-            assert np.max(np.abs(r.corners-q)) < 1
+            assert np.max(np.abs(r.corners - q)) < 1
 
 
 @pytest.mark.parametrize("jacket", [175, 242])
@@ -54,8 +55,8 @@ def test_light_clothing_never_erases_writing(jacket):
     for i in range(65):
         frame = raw.copy()
         if i > 9:
-            cv2.rectangle(frame, (135, 140), (410, 399), (jacket,)*3, -1)
-        kept = sb.update(frame, frame, now=i/8)
+            cv2.rectangle(frame, (135, 140), (410, 399), (jacket,) * 3, -1)
+        kept = sb.update(frame, frame, now=i / 8)
     assert np.array_equal(kept, raw)
 
 
@@ -66,10 +67,10 @@ def test_irregular_foreground_cannot_start_a_board_lock(monkeypatch):
     # A tilted contour centred on a high-variance foreground with no paper.
     f = np.zeros((1080, 1920, 3), np.uint8)
     for k in range(340, 920, 50):
-        cv2.rectangle(f, (k, 460), (k+22, 1050), (74, 120, 177), -1)
+        cv2.rectangle(f, (k, 460), (k + 22, 1050), (74, 120, 177), -1)
     monkeypatch.setattr(pipe.finder, "find", lambda f, prior: Detection(q, "edges", score=.9))
     for i in range(8):
-        r = pipe.process(f, i/30)
+        r = pipe.process(f, i / 30)
         assert r.board_view is None
 
 
@@ -77,7 +78,7 @@ def test_dim_sheet_with_little_brightness_contrast():
     from calypso.detect import find_board_edges
     from scenes import corner_error
     y, x = np.mgrid[:1080, :1920]
-    wall = np.float32([63, 94, 117]) * (1.35 - x/4500 - y/6500)[:, :, None]
+    wall = np.float32([63, 94, 117]) * (1.35 - x / 4500 - y / 6500)[:, :, None]
     q = np.int32([[1219, 408], [1493, 358], [1589, 529], [1289, 592]])
     cv2.fillPoly(wall, [q], (75, 88, 108))
     cv2.rectangle(wall, (99, 750), (810, 1080), (40, 41, 45), -1)
@@ -119,7 +120,7 @@ def test_burst_retains_only_the_sheet_region_and_resets_on_move():
     q = np.float32([[600, 300], [908, 300], [908, 510], [600, 510]])
     pipe.set_corners(q)
     for i in range(10):
-        pipe.process(f, i/30)
+        pipe.process(f, i / 30)
     assert len(pipe.sharp.frames) == 8
     assert sum(a.nbytes for a in pipe.sharp.frames) < f.nbytes
     assert all(not np.shares_memory(a, f) for a in pipe.sharp.frames)

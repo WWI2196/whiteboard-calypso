@@ -1,4 +1,5 @@
 """Identify local cameras without using their changeable numeric slot as identity."""
+
 import hashlib
 import json
 import platform
@@ -12,6 +13,7 @@ import cv2
 @dataclass(frozen=True)
 class Device:
     """One camera: its name, and a key that stays the same when it is plugged in again."""
+
     name: str
     key: str | None = None
 
@@ -47,7 +49,9 @@ def cameras() -> list[tuple[int, str]]:
 
 def find_camera(name: str) -> int | None:
     """The number of the camera with `name` in its name. A RealSense has two: take its colour one."""
-    found = [(not full.endswith("RGB"), i) for i, full in cameras() if name.casefold() in full.casefold()]
+    found = [
+        (not full.endswith("RGB"), i) for i, full in cameras() if name.casefold() in full.casefold()
+    ]
     return min(found)[1] if found else None
 
 

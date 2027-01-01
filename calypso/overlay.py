@@ -1,4 +1,5 @@
 """On-screen display: what Calypso sees and how fast each stage runs."""
+
 from __future__ import annotations
 
 import cv2
@@ -20,14 +21,20 @@ def _text(img, s, org, scale=0.7, colour=WHITE, thick=2):
     # offset, leaving a visible tail behind the foreground text.
     x, y = org
     for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)):
-        cv2.putText(img, s, (x + dx, y + dy), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thick, cv2.LINE_AA)
+        cv2.putText(
+            img, s, (x + dx, y + dy), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), thick, cv2.LINE_AA
+        )
     cv2.putText(img, s, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, thick, cv2.LINE_AA)
 
 
-def magnifier(frame: np.ndarray, x: float, y: float, r: int = 30, zoom: int = 4) -> np.ndarray | None:
+def magnifier(
+    frame: np.ndarray, x: float, y: float, r: int = 30, zoom: int = 4
+) -> np.ndarray | None:
     """A zoomed square around (x, y) in frame pixels, with a red cross at the centre."""
     fx, fy = int(x), int(y)
-    crop = cv2.copyMakeBorder(frame, r, r, r, r, cv2.BORDER_CONSTANT)[fy:fy + 2 * r, fx:fx + 2 * r]
+    crop = cv2.copyMakeBorder(frame, r, r, r, r, cv2.BORDER_CONSTANT)[
+        fy : fy + 2 * r, fx : fx + 2 * r
+    ]
     if crop.shape[:2] != (2 * r, 2 * r):
         return None
     big = cv2.resize(crop, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST)
@@ -48,7 +55,9 @@ def draw_camera(frame: np.ndarray, r: FrameResult, extra: dict, box: np.ndarray 
     draw_box(vis, box, STATUS_COLOUR.get(r.status, WHITE), found, s, active)
     if found and (active is not None or extra.get("details")):
         for i, (x, y) in enumerate(np.asarray(box).astype(int)):
-            _text(vis, ["TL", "TR", "BR", "BL"][i], (x + int(14 * s), y - int(14 * s)), 0.6 * s, CYAN)
+            _text(
+                vis, ["TL", "TR", "BR", "BL"][i], (x + int(14 * s), y - int(14 * s)), 0.6 * s, CYAN
+            )
     if not found:
         msg = "Keep all four corners in view"
         font = min(frame.shape[1] / 540, .9 * s)
@@ -86,8 +95,10 @@ def _camera_controls(vis, r, extra):
     lines = []
     if detail:
         lines = [
-            (f"Detector {extra.get('method')}   Source {r.method}   Far mode {'on' if extra.get('far') else 'off'}"
-            f"   Camera {r.camera}   Backend {extra.get('backend')}"),
+            (
+                f"Detector {extra.get('method')}   Source {r.method}   Far mode {'on' if extra.get('far') else 'off'}"
+                f"   Camera {r.camera}   Backend {extra.get('backend')}"
+            ),
             "   ".join(f"{k} {v:.1f} ms" for k, v in r.timings.items()),
             "Drag a corner to adjust   A Auto   M Detector   F Far mode   P Person removal   G Presenter",
             "B Camera comparison   [ ] History   E Lecture PDF   R Reset   H Close details",
@@ -96,10 +107,16 @@ def _camera_controls(vis, r, extra):
             lines.insert(1, f"Board {r.size[0]} x {r.size[1]}   Shape {r.aspect_source}")
         if r.quality:
             lines.insert(0, r.quality.summary())
-        lines.append("Presenter detection   " + ("MediaPipe and motion" if extra.get("model") else "Motion")
-                     + "     S Save camera and board     V " + _record_label(extra))
+        lines.append(
+            "Presenter detection   "
+            + ("MediaPipe and motion" if extra.get("model") else "Motion")
+            + "     S Save camera and board     V "
+            + _record_label(extra)
+        )
         if extra.get("meter") is not None:
-            lines.append("    ".join(t for t in (extra["meter"].summary(), extra["meter"].advice()) if t))
+            lines.append(
+                "    ".join(t for t in (extra["meter"].summary(), extra["meter"].advice()) if t)
+            )
         lines.extend(r.warnings)
     elif r.warnings:
         lines = [r.warnings[0]]
@@ -162,17 +179,17 @@ def reading_lines(board):
     ink[:rim] = ink[-rim:] = False
     ink[:, :rim] = ink[:, -rim:] = False
     reach = max(3, round(.017 * w))
-    grouped = cv2.dilate(np.uint8(ink), np.ones((3, 2*reach+1), np.uint8))
+    grouped = cv2.dilate(np.uint8(ink), np.ones((3, 2 * reach + 1), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
     lines = []
     for index, (x, y, width, height, _) in enumerate(stats[1:], 1):
-        patch = np.s_[y:y+height, x:x+width]
+        patch = np.s_[y : y + height, x : x + width]
         points = ink[patch] & (labels[patch] == index)
         area = np.count_nonzero(points)
         if area < 18:
             continue
         dx, dy, width, height = cv2.boundingRect(np.uint8(points))
-        if width < max(8, .017*w) or height < 2 or height > .2 * h:
+        if width < max(8, .017 * w) or height < 2 or height > .2 * h:
             continue
         score = min(1., area / 110) * min(width, .4 * w) / max(5, height)
         centre = ((x + dx + width / 2) / w, (y + dy + height / 2) / h)
@@ -209,8 +226,9 @@ def reading_strip(board, centre=None, zoom=1.):
     sw, sh = max(1, round(dx * scale)), max(1, round(dy * scale))
     strip = np.full((sh + 5, W, 3), (246, 244, 243), np.uint8)
     left = (W - sw) // 2
-    strip[5:, left:left + sw] = cv2.resize(board[y:y+dy, x:x+dx], (sw, sh),
-                                             interpolation=cv2.INTER_CUBIC)
+    strip[5:, left : left + sw] = cv2.resize(
+        board[y : y + dy, x : x + dx], (sw, sh), interpolation=cv2.INTER_CUBIC
+    )
     return np.vstack((overview, strip)), centre, (W, H)
 
 
@@ -230,7 +248,7 @@ def frame_board(board: np.ndarray) -> np.ndarray:
     rim = max(5, round(min(w, h) * .01))
     out = cv2.copyMakeBorder(board, rim, rim, rim, rim, cv2.BORDER_CONSTANT,
                              value=(246, 244, 243))
-    cv2.rectangle(out, (rim-1, rim-1), (w+rim, h+rim), (222, 218, 217))
+    cv2.rectangle(out, (rim - 1, rim - 1), (w + rim, h + rim), (222, 218, 217))
     return out
 
 

@@ -5,6 +5,7 @@ into a camera frame through a real pinhole camera (rotation + distance), then li
 unevenly, given a glare spot and sensor noise, and optionally partly covered by people.
 Because we made the scene, we know exactly where the corners are and which pixels are ink.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,11 +16,11 @@ import numpy as np
 from calypso.geometry import BoardModel
 from calypso.settings import load
 
-BOARD_W, BOARD_H = 1200, 900          # board image pixels (= 120 x 90 cm at 10 px/cm)
-MARKER, MARGIN = 100, 20              # marker size and margin in board pixels
+BOARD_W, BOARD_H = 1200, 900  # board image pixels (= 120 x 90 cm at 10 px/cm)
+MARKER, MARGIN = 100, 20  # marker size and margin in board pixels
 MODEL = BoardModel(BOARD_W, BOARD_H, MARKER, MARGIN)
 TEXT = ["CO4204 B3 test", "x^2 + y^2 = r^2", "homography H = K[R|t]"]
-COLOURS = [(20, 20, 20), (200, 40, 40), (30, 120, 30)]   # BGR: black, blue, green
+COLOURS = [(20, 20, 20), (200, 40, 40), (30, 120, 30)]  # BGR: black, blue, green
 
 
 def board_image(markers: bool = True, text_scale: float = 2.2, thickness: int = 5) -> np.ndarray:
@@ -30,9 +31,12 @@ def board_image(markers: bool = True, text_scale: float = 2.2, thickness: int = 
     if markers:
         d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         s, q = MARKER, MARGIN
-        for i, (x, y) in enumerate([(q, q), (BOARD_W - q - s, q), (BOARD_W - q - s, BOARD_H - q - s),
-                                    (q, BOARD_H - q - s)]):
-            b[y:y + s, x:x + s] = cv2.cvtColor(cv2.aruco.generateImageMarker(d, i, s), cv2.COLOR_GRAY2BGR)
+        for i, (x, y) in enumerate(
+            [(q, q), (BOARD_W - q - s, q), (BOARD_W - q - s, BOARD_H - q - s), (q, BOARD_H - q - s)]
+        ):
+            b[y : y + s, x : x + s] = cv2.cvtColor(
+                cv2.aruco.generateImageMarker(d, i, s), cv2.COLOR_GRAY2BGR
+            )
     return b
 
 
@@ -57,10 +61,10 @@ def camera_corners(yaw_deg: float, pitch_deg: float = 8.0, distance_cm: float = 
 @dataclass
 class Scene:
     frame: np.ndarray
-    corners: np.ndarray            # true board corners in the frame
-    H: np.ndarray                  # board image -> frame homography
+    corners: np.ndarray  # true board corners in the frame
+    H: np.ndarray  # board image -> frame homography
     person_mask: np.ndarray = field(default=None)  # frame pixels covered by people
-    ideal: np.ndarray = field(default=None)        # corners without lens distortion
+    ideal: np.ndarray = field(default=None)  # corners without lens distortion
 
 
 def lens_matrix(f: float = 1400.0, size=(1920, 1080)) -> np.ndarray:
@@ -71,7 +75,9 @@ def distort_points(pts, K, dist) -> np.ndarray:
     """Ideal pixel positions -> where a lens with `dist` puts them."""
     p = np.asarray(pts, np.float64).reshape(-1, 2)
     xn = (p - K[:2, 2]) / np.array([K[0, 0], K[1, 1]])
-    out, _ = cv2.projectPoints(np.c_[xn, np.ones(len(xn))], np.zeros(3), np.zeros(3), K, np.asarray(dist, np.float64))
+    out, _ = cv2.projectPoints(
+        np.c_[xn, np.ones(len(xn))], np.zeros(3), np.zeros(3), K, np.asarray(dist, np.float64)
+    )
     return out.reshape(-1, 2).astype(np.float32)
 
 
@@ -142,8 +148,9 @@ def render(corners, wall: int = 90, markers: bool = True, people: list | None = 
     sc = np.full((fh, fw, 3), wall, np.uint8)
     if clutter:
         draw_clutter(sc, clutter, seed)
-    cv2.warpPerspective(b, Hm, (fw, fh), dst=sc, borderMode=cv2.BORDER_TRANSPARENT,
-                        flags=cv2.INTER_AREA)
+    cv2.warpPerspective(
+        b, Hm, (fw, fh), dst=sc, borderMode=cv2.BORDER_TRANSPARENT, flags=cv2.INTER_AREA
+    )
     pm = np.zeros((fh, fw), np.uint8)
     for (cx, cy, rx, ry) in people or []:
         cv2.ellipse(sc, (int(cx), int(cy)), (int(rx), int(ry)), 0, 0, 360, (60, 50, 45), -1)
@@ -155,7 +162,9 @@ def render(corners, wall: int = 90, markers: bool = True, people: list | None = 
     if light:
         out *= (0.55 + 0.45 * xx / fw)[..., None]
     if glare:
-        out += (60 * np.exp(-(((xx - 0.62 * fw) ** 2 + (yy - 0.37 * fh) ** 2) / (2 * 90 ** 2))))[..., None]
+        out += (60 * np.exp(-(((xx - 0.62 * fw) ** 2 + (yy - 0.37 * fh) ** 2) / (2 * 90**2))))[
+            ..., None
+        ]
     if blur > 0:
         out = cv2.GaussianBlur(out, (0, 0), blur)
     if motion_blur > 0:
@@ -184,7 +193,7 @@ def corner_error(det, truth) -> float:
 # Named scenes used by tests and benchmarks (corners from the starter's stress test).
 QUAD_30 = [[520, 180], [1500, 300], [1480, 860], [540, 960]]
 QUAD_55 = [[700, 120], [1350, 330], [1340, 820], [710, 1000]]
-PERSON_CORNER = [(640, 900, 170, 330)]                 # covers the bottom-left corner
+PERSON_CORNER = [(640, 900, 170, 330)]  # covers the bottom-left corner
 TWO_PEOPLE = [(640, 900, 170, 330), (1500, 420, 150, 300)]
 
 

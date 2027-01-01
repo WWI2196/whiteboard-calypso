@@ -8,7 +8,9 @@ from scenes import camera_corners
 
 def test_order_corners():
     q = np.float32([[10, 100], [100, 100], [10, 10], [100, 10]])
-    assert np.array_equal(order_corners(q), np.float32([[10, 10], [100, 10], [100, 100], [10, 100]]))
+    assert np.array_equal(
+        order_corners(q), np.float32([[10, 10], [100, 10], [100, 100], [10, 100]])
+    )
 
 
 def test_board_model():
@@ -26,7 +28,7 @@ def test_estimate_aspect_zhang_he(yaw, pitch, board):
     a, f = estimate_aspect(c, (1920, 1080))
     assert a == pytest.approx(board[0] / board[1], rel=0.025)
     if yaw and pitch:
-        assert f == pytest.approx(1400, rel=0.02)   # focal length recovered too
+        assert f == pytest.approx(1400, rel=0.02)  # focal length recovered too
 
 
 def test_output_size():

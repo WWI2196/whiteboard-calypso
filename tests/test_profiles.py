@@ -1,4 +1,5 @@
 """Lens selection follows hardware and actual frame geometry, never a USB slot."""
+
 import json
 
 import cv2

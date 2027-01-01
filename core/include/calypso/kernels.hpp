@@ -28,8 +28,8 @@ void side_support(const uint8_t* gray, int h, int w, const Point quad[4], double
 // in brightness from outside to inside. Fit the samples with Huber weights and
 // intersect adjacent lines for the new corners. `gray` is a smoothed float image.
 // On failure, return false and leave `out` untouched.
-bool refine_quad(const float* gray, int h, int w, const Point quad[4], int search,
-                 int samples, double min_step, Point out[4]);
+bool refine_quad(const float* gray, int h, int w, const Point quad[4], int search, int samples,
+                 double min_step, Point out[4]);
 
 // Robust line fit (iteratively reweighted total least squares with Huber weights).
 // Returns the line as a point (x0, y0) and unit direction (vx, vy).
@@ -72,10 +72,9 @@ void range_over_frames(const uint8_t* stack, int n, int h, int w, uint8_t* out);
 //   still             : gy×gx counts of consecutive stationary samples
 // Copy a cell only when its mean absolute change exceeds diff_thresh and it
 // is not skipped. Broad changes also require at least n_object stationary samples.
-int stable_update(uint8_t* board, uint8_t* board_raw, const uint8_t* cleaned,
-                  const uint8_t* small, int H, int W, int h, int w, const int* ys,
-                  const int* xs, const int* ys_s, const int* xs_s, int gy, int gx,
-                  const uint8_t* skip, const uint8_t* objects, const int32_t* still,
-                  int n_object, double diff_thresh);
+int stable_update(uint8_t* board, uint8_t* board_raw, const uint8_t* cleaned, const uint8_t* small,
+                  int H, int W, int h, int w, const int* ys, const int* xs, const int* ys_s,
+                  const int* xs_s, int gy, int gx, const uint8_t* skip, const uint8_t* objects,
+                  const int32_t* still, int n_object, double diff_thresh);
 
 }  // namespace calypso

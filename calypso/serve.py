@@ -14,6 +14,7 @@ correct for clock differences between devices. MJPEG endpoint idea from diegosg-
 WebXR needs a secure page: HTTPS (`--cert/--key`), localhost via `adb reverse`, or a browser
 flag.
 """
+
 from __future__ import annotations
 
 import json
@@ -33,14 +34,16 @@ from .geometry import shrink
 from .history import board_jpeg
 
 BOUNDARY = "calypsoframe"
-OUTLINE = (60, 200, 90)          # Detected board crop in BGR format
+OUTLINE = (60, 200, 90)  # Detected board crop in BGR format
 
 
 def lan_ip() -> str:
     """This machine's address on the local network (no packet is sent)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("10.255.255.255", 1))   # Connecting a UDP socket selects a route without sending traffic
+        s.connect(
+            ("10.255.255.255", 1)
+        )  # Connecting a UDP socket selects a route without sending traffic
         return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
@@ -56,12 +59,14 @@ def qr_matrix(text: str) -> np.ndarray:
 
 def qr_terminal(text: str) -> str:
     """The QR code as text, two modules per character row (half blocks)."""
-    m = np.pad(qr_matrix(text), 2)                     # Wider blank margin around the QR code
+    m = np.pad(qr_matrix(text), 2)  # Wider blank margin around the QR code
     if m.shape[0] % 2:
         m = np.pad(m, ((0, 1), (0, 0)))
     chars = {(False, False): "█", (True, True): " ", (True, False): "▄", (False, True): "▀"}
-    return "\n".join("".join(chars[(bool(m[y, x]), bool(m[y + 1, x]))] for x in range(m.shape[1]))
-                     for y in range(0, m.shape[0], 2))
+    return "\n".join(
+        "".join(chars[(bool(m[y, x]), bool(m[y + 1, x]))] for x in range(m.shape[1]))
+        for y in range(0, m.shape[0], 2)
+    )
 
 
 def qr_image(text: str, px: int = 6) -> np.ndarray:
@@ -77,7 +82,9 @@ def _page() -> bytes:
     return resources.files("calypso").joinpath("web/index.html").read_bytes()
 
 
-def camera_with_outline(frame: np.ndarray, corners: np.ndarray | None, width: int = 960) -> np.ndarray:
+def camera_with_outline(
+    frame: np.ndarray, corners: np.ndarray | None, width: int = 960
+) -> np.ndarray:
     """A small camera picture with the found board drawn on it: its sides and four corner handles."""
     scale = width / frame.shape[1]
     img = shrink(frame, (width, round(frame.shape[0] * scale)))
@@ -93,8 +100,9 @@ def camera_with_outline(frame: np.ndarray, corners: np.ndarray | None, width: in
 class _Server(ThreadingHTTPServer):
     """The web server of Python. Every viewer gets a thread, so one slow viewer does not block the
     others."""
+
     daemon_threads = True
-    request_queue_size = 64              # Increase the backlog to accommodate viewers connecting together
+    request_queue_size = 64  # Increase the backlog to accommodate viewers connecting together
 
 
 class BoardServer:
@@ -105,17 +113,17 @@ class BoardServer:
         """certfile: with a certificate the page is https, and browsers allow VR only then."""
         self.quality = quality
         self.history = history
-        self.poll_timeout = 2.0                     # long-poll wait before "no new frame" (204)
+        self.poll_timeout = 2.0  # long-poll wait before "no new frame" (204)
         self._cond = threading.Condition()
         self._img: np.ndarray | None = None
         self._seq = 0
         self._meta: dict = {}
-        self._jpeg: tuple[int, dict[int, bytes]] = (0, {})      # Frame sequence and encoded JPEGs by size
+        self._jpeg: tuple[int, dict[int, bytes]] = (0, {})  # Frame sequence and encoded JPEGs by size
         self._camera: np.ndarray | None = None
-        self._camera_asked = -1e9                   # Last time a viewer requested the camera image
+        self._camera_asked = -1e9  # Last time a viewer requested the camera image
         self._encode_lock = threading.Lock()
-        self.camera: int | str | None = None        # Active camera, or None when selection is unavailable
-        self.wanted_camera: int | None = None       # Pending camera selection for the pipeline thread
+        self.camera: int | str | None = None  # Active camera, or None when selection is unavailable
+        self.wanted_camera: int | None = None  # Pending camera selection for the pipeline thread
         self._stopping = False
         self.clients = 0
         handler = type("Handler", (_Handler,), {"server_ref": self})
@@ -126,12 +134,14 @@ class BoardServer:
             ctx.load_cert_chain(certfile, keyfile)
             # Run the TLS handshake in the connection thread so idle browser connections
             # cannot block the accept loop.
-            self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True,
-                                                do_handshake_on_connect=False)
+            self.httpd.socket = ctx.wrap_socket(
+                self.httpd.socket, server_side=True, do_handshake_on_connect=False
+            )
             self.scheme = "https"
         self.port = self.httpd.server_address[1]
-        self._thread = threading.Thread(target=self.httpd.serve_forever, name="calypso-serve",
-                                        daemon=True)
+        self._thread = threading.Thread(
+            target=self.httpd.serve_forever, name="calypso-serve", daemon=True
+        )
 
     @property
     def url(self) -> str:
@@ -172,8 +182,9 @@ class BoardServer:
             return self._seq
 
     # HTTP handlers
-    def wait_frame(self, after: int, timeout: float | None = None,
-                   small: int = 0) -> tuple[int, bytes, dict] | None:
+    def wait_frame(
+        self, after: int, timeout: float | None = None, small: int = 0
+    ) -> tuple[int, bytes, dict] | None:
         """(seq, jpeg, meta) for the first frame newer than `after`, or None on timeout.
         small: 1 or 2 for a slow connection, about a half or a quarter of the bytes."""
         deadline = time.monotonic() + (self.poll_timeout if timeout is None else timeout)
@@ -192,7 +203,7 @@ class BoardServer:
 
     def _encode(self, seq: int, img: np.ndarray, small: int = 0) -> bytes:
         """Make the JPEG. small: 0 full size, 1 stronger compression, 2 also a smaller picture."""
-        with self._encode_lock:                      # Share the encoded image across viewers
+        with self._encode_lock:  # Share the encoded image across viewers
             if self._jpeg[0] != seq:
                 self._jpeg = (seq, {})
             made = self._jpeg[1]
@@ -232,18 +243,19 @@ class BoardServer:
 
 class _Handler(BaseHTTPRequestHandler):
     """Answers one viewer: which address did they ask for, and what do we send?"""
+
     server_ref: BoardServer
     protocol_version = "HTTP/1.1"
 
     def handle(self):
         """Answer requests until the viewer goes away."""
-        # Browsers may drop an idle keep-alive connection between requests.
         try:
             super().handle()
-        except (ConnectionResetError, BrokenPipeError, ssl.SSLError):   # TLS peer rejected or has yet to trust the certificate
+        except (ConnectionResetError, BrokenPipeError, ssl.SSLError):
+            # End this connection if the browser disconnects or TLS negotiation fails.
             self.close_connection = True
 
-    def log_message(self, fmt, *args):   # Suppress per-request console logging
+    def log_message(self, fmt, *args):  # Suppress per-request console logging
         """Print nothing for each request."""
         pass
 
@@ -287,7 +299,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
         except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
-            pass                                  # the viewer closed the page
+            pass  # The viewer disconnected
 
     def do_POST(self):
         """/camera?id=1: change the camera. Only from the viewer's own page on this computer."""
@@ -296,7 +308,7 @@ class _Handler(BaseHTTPRequestHandler):
         index = parse_qs(url.query).get("id", [""])[0]
         if url.path != "/camera" or not self._on_this_computer() or \
                 self.headers.get("Origin") != f"{srv.scheme}://{self.headers.get('Host')}":
-            self.close_connection = True            # a body, if any, stays unread
+            self.close_connection = True  # Close the connection without reading a request body
             self._send(b"only on this computer", "text/plain", HTTPStatus.FORBIDDEN)
             return
         from .camera_id import cameras
@@ -315,7 +327,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(b"only on this computer", "text/plain", HTTPStatus.FORBIDDEN)
             return
         from .camera_id import cameras
-        now = srv.camera if isinstance(srv.camera, int) else None       # Stream URLs may contain credentials
+        now = srv.camera if isinstance(srv.camera, int) else None  # Stream URLs may contain credentials
         self._json({"now": now, "cameras": cameras() if srv.camera is not None else []})
 
     def _frame(self, srv: BoardServer, after: int, small: int = 0):
@@ -342,7 +354,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _camera(self, srv: BoardServer):
         """Send the camera picture. Only for this computer."""
-        if not self._on_this_computer():            # This endpoint exposes the camera view of the room
+        if not self._on_this_computer():  # This endpoint exposes the camera view of the room
             self._send(b"only on this computer", "text/plain", HTTPStatus.FORBIDDEN)
             return
         jpeg = srv.camera_jpeg()
@@ -363,8 +375,12 @@ class _Handler(BaseHTTPRequestHandler):
                 if got is None:
                     continue
                 seq, jpeg, _ = got
-                self.wfile.write(f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\n"
-                                 f"Content-Length: {len(jpeg)}\r\n\r\n".encode() + jpeg + b"\r\n")
+                self.wfile.write(
+                    f"--{BOUNDARY}\r\nContent-Type: image/jpeg\r\n"
+                    f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                    + jpeg
+                    + b"\r\n"
+                )
                 self.wfile.flush()
         finally:
             srv.clients -= 1
@@ -379,7 +395,7 @@ class _Handler(BaseHTTPRequestHandler):
                        headers={"Content-Disposition": 'attachment; filename="lecture.pdf"'})
         elif path.startswith("/history/") and path.endswith(".jpg"):
             try:
-                jpeg = hist.jpeg(int(path[len("/history/"):-4]), preview=preview)
+                jpeg = hist.jpeg(int(path[len("/history/") : -4]), preview=preview)
             except ValueError:
                 jpeg = None
             if jpeg is None:

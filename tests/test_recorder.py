@@ -5,6 +5,7 @@ import time
 import cv2
 import numpy as np
 
+from calypso import recorder
 from calypso.overlay import RECORD_AT, SETTINGS_AT, draw_camera
 from calypso.pipeline import FrameResult
 from calypso.recorder import PANEL, Recorder, side_by_side, videos_folder
@@ -28,6 +29,22 @@ def test_a_recording_has_both_pictures_and_plays_at_the_right_speed(tmp_path):
     assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25
     assert first[360, 640 + PANEL[0]].min() > 235  # Check the brightness of the board panel
     assert 1.1 < cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS) < 2.2
+
+
+def test_a_slow_encoder_does_not_extend_the_recording(tmp_path, monkeypatch):
+    real_open = recorder._open
+
+    def slow_open(*args):
+        time.sleep(1.5)
+        return real_open(*args)
+
+    monkeypatch.setattr(recorder, "_open", slow_open)
+    rec = Recorder(tmp_path)
+    picture = np.zeros((72, 128, 3), np.uint8)
+    rec.add(picture, None, picture)
+    time.sleep(0.3)
+    assert rec.stop() is not None
+    assert rec.frames / rec.fps < 0.8
 
 
 def test_a_folder_that_cannot_be_written_gives_an_error_not_a_crash(tmp_path):

@@ -68,6 +68,16 @@ See [the speed report](../bench/speed.md) for local pipeline timings. The extern
 - R. Hartley, "In defense of the eight-point algorithm", IEEE TPAMI 19(6), 1997 (point
   normalisation in our DLT).
 
+- Methods used through OpenCV or written from the published description:
+  - J. Canny, "A computational approach to edge detection", IEEE TPAMI 8(6), 1986.
+  - N. Otsu, "A threshold selection method from gray-level histograms", IEEE Transactions on
+    Systems, Man, and Cybernetics 9(1), 1979.
+  - P. J. Huber, "Robust estimation of a location parameter", Annals of Mathematical
+    Statistics 35(1), 1964.
+  - B. D. Lucas and T. Kanade, "An iterative image registration technique with an application
+    to stereo vision", IJCAI, 1981.
+  - M. A. Fischler and R. C. Bolles, "Random sample consensus", Communications of the ACM
+    24(6), 1981.
 - Z. Zhang and L.-W. He, "Whiteboard scanning and image enhancement", *Digital Signal
   Processing*, 17(2), 2007. Aspect ratio and focal length of a rectangle from its four
   image corners. Used in `geometry.py` (`estimate_aspect`) and `track.py` (ShapeLock).

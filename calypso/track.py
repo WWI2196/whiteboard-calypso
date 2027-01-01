@@ -1,15 +1,12 @@
-"""Keeping the board steady over time.
+"""Tracking of the board over time.
 
-Tracker      smooths corner detections, rejects one-off wrong detections (a person's arm
-             making a fake quad), holds the last good corners when the board is briefly
-             lost, and re-locks when the board really moved.
-CameraMonitor  notices a covered camera (black frame) and a bumped camera, by phase
-             correlation of the whole frame against a reference. Adapted from
-             clemuuuu/Whiteboard_scanner's CameraMonitor (MIT, credited). The board itself
-             must confirm a move before the lock changes.
-ShapeLock    decides the output size once per lock: from the measured board if known,
-             otherwise from the Zhang & He aspect estimate (median over the first frames),
-             then keeps it fixed so the board image doesn't change size while you watch.
+Tracker        smooths detected corners, rejects isolated wrong detections, keeps the last
+               corners when the board is briefly lost and accepts a confirmed move.
+CameraMonitor  detects a covered camera and a moved camera from the phase correlation of the
+               frame with a reference. Adapted from the CameraMonitor class of
+               clemuuuu/Whiteboard_scanner (MIT). The board must confirm a move.
+ShapeLock      selects the output size once per lock, from the measured board or from the
+               median of the first aspect ratio estimates.
 """
 
 from __future__ import annotations
@@ -34,19 +31,26 @@ from .geometry import (
 class Tracker:
     """Corner smoothing with outlier rejection.
 
-    jump_frac   a detection further than this fraction of the board diagonal from the
-                current estimate is an outlier until it repeats `confirm` times.
-    alpha_still / alpha_move: smoothing weight for new detections when the board is still
-                (removes jitter) and when it is clearly moving (follows quickly).
-    hold_frames keep the last corners this long when detection fails.
+    jump_frac    a detection further than this share of the board diagonal from the current corners
+                 is an outlier until it repeats `confirm` times
+    alpha_still  weight of a new detection while the board is stationary, which removes jitter
+    alpha_move   weight of a new detection while the board moves, which follows the movement
+    hold_frames  number of frames to keep the last corners when detection fails
     """
 
     ACQUIRE = 3  # Consistent detections needed for the first lock
     STEADY = 90  # Consecutive frames required to replace a stale lock (about 3 s)
 
-    def __init__(self, jump_frac: float = 0.04, confirm: int = 5, alpha_still: float = 0.15,
-                 alpha_move: float = 0.6, hold_frames: int = 150, fixed_camera: bool = True):
-        """Nothing is found yet. `corners` will be the board we believe in."""
+    def __init__(
+        self,
+        jump_frac: float = 0.04,
+        confirm: int = 5,
+        alpha_still: float = 0.15,
+        alpha_move: float = 0.6,
+        hold_frames: int = 150,
+        fixed_camera: bool = True,
+    ):
+        """Create a tracker without a board. `corners` holds the accepted outline."""
         self.fixed_camera = fixed_camera
         self.jump_frac, self.confirm = jump_frac, confirm
         self.alpha_still, self.alpha_move = alpha_still, alpha_move
@@ -61,7 +65,7 @@ class Tracker:
         self.last_jitter = 0.0  # Movement of the smoothed corners in frame pixels
 
     def reset(self) -> None:
-        """Forget the board and start again."""
+        """Discard the current board."""
         self.corners = None
         self._initial.clear()
         self._pending.clear()
@@ -69,11 +73,11 @@ class Tracker:
         self._steady, self._steady_n = None, 0
 
     def keep(self) -> None:
-        """The board is known to stand where it was, though it was not found: do not give it up."""
+        """Extend the hold after the board was confirmed in place without a detection."""
         self._missed = 0
 
     def _lock(self, corners):
-        """Take these corners as the board from now on."""
+        """Accept the corners as the current board."""
         status = "locked" if self.corners is None else "relocked"
         self.reset()
         self.corners = corners.copy()
@@ -81,8 +85,11 @@ class Tracker:
         return status
 
     def _initial_consensus(self):
-        """A weak outline may jitter or disappear for a few frames. Require
-        five observations of the same stationary surface within nine frames."""
+        """Return the agreed corners of a weak first detection, or None.
+
+        A weak outline can jitter or disappear for a few frames. Five observations of the same
+        stationary surface are required within nine frames.
+        """
         samples = [q for q in self._initial if q is not None][-5:]
         if len(samples) < 5:
             return None
@@ -98,16 +105,23 @@ class Tracker:
             return None
         return median
 
-    def update(self, detected: np.ndarray | None, trusted: bool = False, *,
-               relocated: bool = False, obstructed: bool = False,
-               visible_ink: bool = False) -> str:
-        """Feed this frame's detection. Returns a status word for the display.
+    def update(
+        self,
+        detected: np.ndarray | None,
+        trusted: bool = False,
+        *,
+        relocated: bool = False,
+        obstructed: bool = False,
+        visible_ink: bool = False,
+    ) -> str:
+        """Process the detection of one frame and return the tracking status.
 
-        trusted: the detection is unambiguous (3+ markers), so it may re-lock at once.
+        `trusted` marks an unambiguous detection (three or more markers), which can replace the lock
+        immediately.
 
-        A stationary occluder can last indefinitely. Ignore a clipped side, and
-        require consecutive matching observations before switching camera positions.
-        The pipeline checks the previous border and writing to distinguish the two.
+        A stationary person can cover the board indefinitely. A clipped side is therefore ignored,
+        and consecutive matching observations are required before a move is accepted. The pipeline
+        compares the previous border and writing to distinguish the two cases.
         """
         self.last_jitter = 0.0
         if self.corners is None and self.fixed_camera:
@@ -129,7 +143,7 @@ class Tracker:
         if initial or relocated:
             if not trusted:
                 diag = quad_diagonal(detected)
-                tolerance = max(12., self.jump_frac * diag) if initial else max(7., 0.015 * diag)
+                tolerance = max(12.0, self.jump_frac * diag) if initial else max(7.0, 0.015 * diag)
                 self._pending.append(detected)
                 while len(self._pending) > self.ACQUIRE:
                     self._pending.popleft()
@@ -153,10 +167,13 @@ class Tracker:
         if dist > jump or (self.fixed_camera and dist > 3.0 and not trusted):
             if trusted:
                 return self._lock(detected)
-            # A smaller candidate with one intact side is consistent with a stationary presenter.
+            # A smaller candidate with one intact side is consistent with a stationary person.
             # Prevent that candidate from replacing the lock on time alone.
-            if self.fixed_camera and _area(detected) < 0.97 * _area(self.corners) and (
-                    np.linalg.norm(detected - self.corners, axis=1) < max(4, jump / 3)).sum() >= 2:
+            if (
+                self.fixed_camera
+                and _area(detected) < 0.97 * _area(self.corners)
+                and (np.linalg.norm(detected - self.corners, axis=1) < max(4, jump / 3)).sum() >= 2
+            ):
                 self._pending.clear()
                 self._steady, self._steady_n = None, 0
                 return "occluded"
@@ -197,7 +214,7 @@ class Tracker:
 
 
 def _covered(inner: np.ndarray, outer: np.ndarray) -> float:
-    """Share of quad `inner`'s area that lies inside quad `outer`."""
+    """Return the share of the area of `inner` that lies inside `outer`."""
     a = _area(inner)
     if a <= 0:
         return 0.0
@@ -206,19 +223,19 @@ def _covered(inner: np.ndarray, outer: np.ndarray) -> float:
 
 
 def _area(q: np.ndarray) -> float:
-    """Area of a four-sided shape (shoelace formula)."""
+    """Return the area of a quadrilateral with the shoelace formula."""
     q = np.asarray(q, np.float64)
     x, y = q[:, 0], q[:, 1]
     return 0.5 * abs(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
 
 class CameraMonitor:
-    """Returns 'ok', 'black' or 'moved' per frame (adapted from clemuuuu, MIT)."""
+    """Classification of every frame as "ok", "black" or "moved". Adapted from clemuuuu (MIT)."""
 
     def __init__(
         self, width: int = 320, shift_frac: float = 0.012, n_confirm: int = 4, every: int = 3
     ):
-        """shift_frac: a smaller move than this share of the picture width does not count."""
+        """Create a monitor. `shift_frac` is the smallest relevant shift as a share of the width."""
         self.width = width
         self.threshold = shift_frac * width  # Motion threshold in downsampled pixels
         self.n_confirm = n_confirm
@@ -231,21 +248,23 @@ class CameraMonitor:
         self._last = "ok"
 
     def _small(self, f: np.ndarray) -> np.ndarray:
-        """A small grey copy, 320 pixels wide. That is enough to see a move."""
+        """Return a grey copy that is 320 pixels wide."""
         h, w = f.shape[:2]
         g = f if f.ndim == 2 else cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
         return np.float32(shrink(g, (self.width, max(1, int(h * self.width / w)))))
 
     def reset(self, f: np.ndarray | None = None) -> None:
-        """Take this picture as the one to compare with."""
+        """Use this frame as the new reference."""
         self.ref = None if f is None else self._small(f)
         self._last = "ok"
-        self.window = None if self.ref is None else cv2.createHanningWindow(self.ref.shape[::-1], cv2.CV_32F)
+        self.window = (
+            None if self.ref is None else cv2.createHanningWindow(self.ref.shape[::-1], cv2.CV_32F)
+        )
         self.shifts.clear()
         self.moved = False
 
     def check(self, f: np.ndarray) -> str:
-        """Is the camera covered, or did it move? Compares this picture with the reference."""
+        """Compare a frame with the reference and return the camera status."""
         self._n += 1
         if self._n % self.every:
             return self._last
@@ -276,16 +295,21 @@ class CameraMonitor:
         return self._last
 
     def accept_current(self, f: np.ndarray) -> None:
-        """The new camera position is the reference from now on."""
+        """Accept the current camera position as the new reference."""
         self.reset(f)
 
 
 class ShapeLock:
-    """Output size for the rectified board, fixed for the duration of one lock."""
+    """Output size of the rectified board, fixed for the duration of a lock."""
 
-    def __init__(self, long_side: int = 1600, model: BoardModel | None = None,
-                 aspect: float | None = None, samples: int = 15):
-        """Decides how wide and how high the flat board picture is."""
+    def __init__(
+        self,
+        long_side: int = 1600,
+        model: BoardModel | None = None,
+        aspect: float | None = None,
+        samples: int = 15,
+    ):
+        """Create a lock for a measured board, a fixed aspect ratio or an estimated one."""
         self.long_side = long_side
         self.model = model
         self.fixed_aspect = aspect if aspect else (model.aspect if model else None)
@@ -298,13 +322,16 @@ class ShapeLock:
         self.K: np.ndarray | None = None  # Camera matrix from lens calibration, when present
 
     def update(self, corners: np.ndarray, lock_id: int, image_size) -> tuple[int, int]:
-        """Board image size (w, h), both multiples of 8. Later stages shrink by 4 and 8,
-        and INTER_AREA is about 35x slower with a fractional factor."""
+        """Return the board size (w, h) with both values rounded to a multiple of 8.
+
+        Later stages reduce the board by factors of 4 and 8, and INTER_AREA is about 35 times slower
+        with a fractional factor.
+        """
         w, h = self._size(corners, lock_id, image_size)
         return max(8, 8 * round(w / 8)), max(8, 8 * round(h / 8))
 
     def _size(self, corners: np.ndarray, lock_id: int, image_size) -> tuple[int, int]:
-        """The size before it is rounded to a multiple of 8."""
+        """Return the board size before rounding."""
         if lock_id != self._lock_id:
             self._lock_id = lock_id
             self._est.clear()
@@ -341,7 +368,7 @@ class ShapeLock:
         return output_size(self.aspect, self.long_side)
 
     def retain(self, size, lock_id):
-        """A recognised board keeps the same physical proportions after rotation."""
+        """Keep the proportions of a recognised board after a rotation."""
         if not self.fixed_aspect:
             self._lock_id = lock_id
             self.aspect = size[0] / size[1]
@@ -349,27 +376,32 @@ class ShapeLock:
 
     @property
     def settled(self) -> bool:
-        """Is the shape of the board decided?"""
+        """Return whether the aspect ratio has been fixed."""
         return self.aspect is not None
 
 
 def _apparent_aspect(c: np.ndarray) -> float:
-    """Width divided by height as it looks in the picture, without correcting the angle."""
+    """Return the width-to-height ratio of the outline without perspective correction."""
     c = np.asarray(c, np.float64)
     w = (np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])) / 2
     h = (np.linalg.norm(c[3] - c[0]) + np.linalg.norm(c[2] - c[1])) / 2
     return float(np.clip(w / max(h, 1e-6), 0.3, 4.0))
 
 
-def warp_board(frame: np.ndarray, corners: np.ndarray, size: tuple[int, int],
-               interpolation: int = cv2.INTER_LINEAR) -> np.ndarray:
-    """Straighten the board: from the slanted shape in the camera picture to a flat rectangle.
+def warp_board(
+    frame: np.ndarray,
+    corners: np.ndarray,
+    size: tuple[int, int],
+    interpolation: int = cv2.INTER_LINEAR,
+) -> np.ndarray:
+    """Rectify the board: map the quadrilateral in the camera frame to a rectangle.
 
-    corners: the four corners in the camera picture, starting top-left, then clockwise.
-    size: width and height of the flat picture.
+    `corners` start at the top left and continue clockwise. `size` is the width and height of the
+    output.
 
-    A homography H is a 3x3 matrix that connects two views of a flat surface. It has 8 unknown
-    numbers. Every corner gives 2 equations (one for x, one for y), so 4 corners are exactly enough."""
+    A homography is a 3x3 matrix that relates two views of a plane. It has eight degrees of freedom.
+    Each corner provides two equations, so four corners determine it exactly.
+    """
     w, h = size
     # Map the detected corners to a rectangle in the output image.
     dst = np.float32([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]])

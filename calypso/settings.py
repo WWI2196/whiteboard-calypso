@@ -1,10 +1,10 @@
-"""All of Calypso's settings in one place, with named presets.
+"""All settings of Calypso and the named presets.
 
-Settings come from (later wins): the defaults below -> a preset -> a TOML file
-(`--config calypso.toml`) -> command-line flags. Every value is checked when loaded, so a
-typo fails with a clear message instead of a strange result later.
+Later sources override earlier ones: the defaults below, a preset, a TOML file (`--config
+calypso.toml`) and the command line. Every value is checked when it is loaded, so an error produces
+a clear message.
 
-Example calypso.toml:
+Example of calypso.toml:
 
     preset = "classroom"
     [board]
@@ -27,7 +27,7 @@ from .geometry import BoardModel
 
 @dataclass
 class BoardSettings:
-    """The real board, if somebody measured it."""
+    """Dimensions of the physical board, when they are known."""
 
     # Measured width and height, such as 120x90, enable tracking with two markers.
     size_cm: str | None = None
@@ -36,13 +36,15 @@ class BoardSettings:
     aspect: float | None = None  # Fixed width-to-height ratio
 
     def model(self) -> BoardModel | None:
-        """The measured board, or None."""
-        return BoardModel.parse(self.size_cm, self.marker_cm, self.margin_cm) if self.size_cm else None
+        """Return the measured board, or None."""
+        return (
+            BoardModel.parse(self.size_cm, self.marker_cm, self.margin_cm) if self.size_cm else None
+        )
 
 
 @dataclass
 class DetectSettings:
-    """Finding the board."""
+    """Board detection."""
 
     method: str = "auto"  # auto (markers, else edges) | aruco | edges
     far: bool = False  # Search for distant boards and smaller markers
@@ -54,7 +56,7 @@ class DetectSettings:
 
 @dataclass
 class TrackSettings:
-    """Keeping the corners steady (see Tracker in track.py)."""
+    """Corner tracking. The values are explained in the Tracker class in track.py."""
 
     jump_frac: float = 0.04
     confirm: int = 5
@@ -67,10 +69,10 @@ class TrackSettings:
 
 @dataclass
 class OcclusionSettings:
-    """The person in front of the board."""
+    """Handling of a person in front of the board."""
 
     enabled: bool = True  # Preserve saved writing behind foreground objects
-    ghost: bool = True  # Show a translucent presenter outline over the board
+    ghost: bool = True  # Show a translucent person outline over the board
     still_seconds: float = 1.0
     object_seconds: float = 3.0
     segmenter: bool = False  # Enable the optional MediaPipe model
@@ -78,9 +80,11 @@ class OcclusionSettings:
 
 @dataclass
 class CleanSettings:
-    """The look of the clean board."""
+    """Appearance of the clean board."""
 
-    preset: str = "natural"  # natural | scan | colour | mono | dark | divide | blackhat | adaptive | raw
+    preset: str = (
+        "natural"  # natural | scan | colour | mono | dark | divide | blackhat | adaptive | raw
+    )
     glare_ratio: float = 1.12
     sat_weight: float = 0.7
     stack_frames: int = 1  # Frame averaging before cleaning, four samples in far mode
@@ -89,7 +93,7 @@ class CleanSettings:
 
 @dataclass
 class OutputSettings:
-    """Size of the flat board picture, and where captures are saved."""
+    """Size of the rectified board and the location of saved files."""
 
     long_side: int = 1600  # Long side of the rectified board in pixels
     snapshots: str = "captures"
@@ -97,7 +101,7 @@ class OutputSettings:
 
 @dataclass
 class HistorySettings:
-    """Saved boards."""
+    """Saved board states."""
 
     enabled: bool = True  # Keep snapshots for rewind and PDF export
     every_seconds: float = 30.0  # Interval between snapshots when the board changes
@@ -107,7 +111,7 @@ class HistorySettings:
 
 @dataclass
 class ServeSettings:
-    """The web viewer."""
+    """Web viewer."""
 
     enabled: bool = False  # Enable the web viewer (`--serve`)
     host: str = "0.0.0.0"  # Listen on all network interfaces
@@ -119,18 +123,22 @@ class ServeSettings:
 
 @dataclass
 class CameraSettings:
-    """Which camera, which size, and its calibration."""
+    """Camera selection, resolution and calibration."""
 
     source: str = "0"
     width: int = 1920
     height: int = 1080
-    calibration: str | None = None  # Calibration JSON supplies camera intrinsics and lens distortion
-    auto_calibrate: bool = True  # Estimate focal length from changes in the board pose when calibration is unavailable
+    calibration: str | None = (
+        None  # Calibration JSON supplies camera intrinsics and lens distortion
+    )
+    auto_calibrate: bool = (
+        True  # Estimate focal length from changes in the board pose when calibration is unavailable
+    )
 
 
 @dataclass
 class Settings:
-    """All settings together."""
+    """All settings, grouped by task."""
 
     camera: CameraSettings = field(default_factory=CameraSettings)
     board: BoardSettings = field(default_factory=BoardSettings)
@@ -143,18 +151,43 @@ class Settings:
     history: HistorySettings = field(default_factory=HistorySettings)
     preset: str = "classroom"
 
-    def validate(self) -> "Settings":
-        """Check every value now, so that a wrong one gives a clear message and not a crash later."""
-        _check(self.camera.width > 0 and self.camera.height > 0, "camera dimensions must be positive")
-        _check(self.detect.method in ("auto", "aruco", "edges"), "detect.method must be auto, aruco or edges")
-        _check(self.clean.preset in ("natural", "scan", "colour", "faint", "mono", "dark", "divide", "blackhat", "adaptive", "raw"),
-               "clean.preset must be natural, scan, colour, faint, mono, dark, divide, blackhat, adaptive or raw")
-        _check(0.0005 <= self.detect.min_area_frac <= 0.9, "detect.min_area_frac must be in 0.0005..0.9")
+    def validate(self) -> Settings:
+        """Check every value and raise an error that names the invalid setting."""
+        _check(
+            self.camera.width > 0 and self.camera.height > 0, "camera dimensions must be positive"
+        )
+        _check(
+            self.detect.method in ("auto", "aruco", "edges"),
+            "detect.method must be auto, aruco or edges",
+        )
+        _check(
+            self.clean.preset
+            in (
+                "natural",
+                "scan",
+                "colour",
+                "faint",
+                "mono",
+                "dark",
+                "divide",
+                "blackhat",
+                "adaptive",
+                "raw",
+            ),
+            "clean.preset must be natural, scan, colour, faint, mono, dark, divide, blackhat, "
+            "adaptive or raw",
+        )
+        _check(
+            0.0005 <= self.detect.min_area_frac <= 0.9,
+            "detect.min_area_frac must be in 0.0005..0.9",
+        )
         _check(160 <= self.detect.work_width <= 3840, "detect.work_width must be in 160..3840")
         _check(2 <= self.detect.min_markers <= 4, "detect.min_markers must be 2, 3 or 4")
         _check(200 <= self.output.long_side <= 4096, "output.long_side must be in 200..4096")
-        _check(self.occlusion.still_seconds > 0 and self.occlusion.object_seconds > 0,
-               "occlusion times must be positive")
+        _check(
+            self.occlusion.still_seconds > 0 and self.occlusion.object_seconds > 0,
+            "occlusion times must be positive",
+        )
         _check(1 <= self.clean.stack_frames <= 16, "clean.stack_frames must be in 1..16")
         _check(self.history.every_seconds > 0, "history.every_seconds must be positive")
         _check(
@@ -163,22 +196,34 @@ class Settings:
         _check(self.history.max_items >= 2, "history.max_items must be at least 2")
         _check(0 <= self.serve.port <= 65535, "serve.port must be in 0..65535")
         _check(10 <= self.serve.quality <= 100, "serve.quality must be in 10..100")
-        _check(not self.serve.keyfile or bool(self.serve.certfile), "serve.keyfile needs serve.certfile")
-        _check(self.board.aspect is None or 0.2 < self.board.aspect < 5, "board.aspect must be in 0.2..5")
-        _check(not self.camera.calibration or Path(self.camera.calibration).is_file(),
-               f"camera.calibration: no such file {self.camera.calibration}")
+        _check(
+            not self.serve.keyfile or bool(self.serve.certfile),
+            "serve.keyfile needs serve.certfile",
+        )
+        _check(
+            self.board.aspect is None or 0.2 < self.board.aspect < 5,
+            "board.aspect must be in 0.2..5",
+        )
+        _check(
+            not self.camera.calibration or Path(self.camera.calibration).is_file(),
+            f"camera.calibration: no such file {self.camera.calibration}",
+        )
         if self.board.size_cm:
             try:
                 m = self.board.model()
             except ValueError:
-                raise ValueError(f"board.size_cm must look like 120x90, got {self.board.size_cm!r}")
-            _check(m.width > 2 * (m.marker + m.margin) and m.height > 2 * (m.marker + m.margin),
-                   "board too small for its markers; check size_cm, marker_cm and margin_cm")
+                raise ValueError(
+                    f"board.size_cm must look like 120x90, got {self.board.size_cm!r}"
+                ) from None
+            _check(
+                m.width > 2 * (m.marker + m.margin) and m.height > 2 * (m.marker + m.margin),
+                "board too small for its markers; check size_cm, marker_cm and margin_cm",
+            )
         return self
 
 
 def _check(ok: bool, msg: str) -> None:
-    """Stop with this message if something is wrong."""
+    """Raise a ValueError with `msg` when a condition is not met."""
     if not ok:
         raise ValueError(msg)
 
@@ -192,11 +237,18 @@ PRESETS: dict[str, dict] = {
     "glare": {"clean": {"glare_ratio": 1.06}},
     # A board without printed markers.
     "no-markers": {"detect": {"method": "edges"}},
-    # For handheld paper, track motion immediately and disable fixed-camera and presenter checks.
-    "paper": {"detect": {"method": "edges"},
-              "track": {"fixed_camera": False, "monitor": False, "confirm": 2, "alpha_move": 0.8,
-                        "hold_frames": 15},
-              "occlusion": {"enabled": False, "ghost": False}},
+    # For handheld paper, track motion immediately and disable fixed-camera and person checks.
+    "paper": {
+        "detect": {"method": "edges"},
+        "track": {
+            "fixed_camera": False,
+            "monitor": False,
+            "confirm": 2,
+            "alpha_move": 0.8,
+            "hold_frames": 15,
+        },
+        "occlusion": {"enabled": False, "ghost": False},
+    },
     # Share the camera's colour enhancement with the headset by default.
     # A dark background remains available through --clean dark.
     "vr": {"detect": {"method": "edges"}, "occlusion": {"ghost": False}},
@@ -204,7 +256,7 @@ PRESETS: dict[str, dict] = {
 
 
 def merge(s: Settings, overrides: dict) -> Settings:
-    """Apply a nested dict of overrides onto settings, rejecting unknown keys."""
+    """Apply nested overrides to the settings and reject unknown keys."""
     for key, val in overrides.items():
         if not hasattr(s, key):
             raise ValueError(f"unknown setting {key!r}")
@@ -222,7 +274,7 @@ def merge(s: Settings, overrides: dict) -> Settings:
 
 
 def load(preset: str = "classroom", config: str | Path | None = None) -> Settings:
-    """Start with the preset, then put the values of the settings file on top."""
+    """Load a preset and apply the values of an optional settings file."""
     data: dict = {}
     if config:
         with open(config, "rb") as fh:

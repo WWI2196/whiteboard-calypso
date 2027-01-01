@@ -9,6 +9,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Style and common mistakes
+        run: uv run --locked poe lint
+
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -58,15 +66,3 @@ jobs:
           uv run poe info | tee info.txt
           grep -q "core backend: python" info.txt
       - run: uv run poe test
-
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Build and check the local camera service
-        run: |
-          docker compose up --build --wait
-          curl --fail http://127.0.0.1:8000/health
-          docker compose exec -T calypso python -c "from calypso.native import BACKEND; assert BACKEND == 'c++'"
-      - if: always()
-        run: docker compose down

@@ -1,4 +1,4 @@
-"""Identify local cameras without using their changeable numeric slot as identity."""
+"""Camera identification that does not depend on the changeable camera number."""
 
 import hashlib
 import json
@@ -12,7 +12,7 @@ import cv2
 
 @dataclass(frozen=True)
 class Device:
-    """One camera: its name, and a key that stays the same when it is plugged in again."""
+    """A camera name and a key that stays the same after the camera is reconnected."""
 
     name: str
     key: str | None = None
@@ -31,13 +31,21 @@ JSON.stringify(devices.sort((a,b) => Number(a.uniqueID.compare(b.uniqueID)))
 
 
 def _mac_devices():
-    """[name, unique id] of each camera, in OpenCV's order."""
-    return json.loads(subprocess.check_output(["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_LIST],
-                                              timeout=3, stderr=subprocess.DEVNULL))
+    """Return the name and unique ID of each camera in OpenCV's order."""
+    return json.loads(
+        subprocess.check_output(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_LIST],
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+    )
 
 
 def cameras() -> list[tuple[int, str]]:
-    """(number, name) of every camera connected now. The numbers change when one is plugged in."""
+    """Return the number and name of every connected camera.
+
+    The numbers can change when a camera is connected or removed.
+    """
     try:
         if platform.system() == "Darwin":
             return [(i, name) for i, (name, _) in enumerate(_mac_devices())]
@@ -48,7 +56,10 @@ def cameras() -> list[tuple[int, str]]:
 
 
 def find_camera(name: str) -> int | None:
-    """The number of the camera with `name` in its name. A RealSense has two: take its colour one."""
+    """Return the number of the camera whose name contains `name`.
+
+    A RealSense camera appears more than once. Its colour sensor is preferred.
+    """
     found = [
         (not full.endswith("RGB"), i) for i, full in cameras() if name.casefold() in full.casefold()
     ]
@@ -56,19 +67,20 @@ def find_camera(name: str) -> int | None:
 
 
 def windows_device(index, backend):
-    """Use the device path from the same Windows backend that opens the camera."""
+    """Return the camera entry from the Windows backend that opens the camera."""
     fallback = Device(f"Camera {index}")
     if backend not in ("MSMF", "DSHOW"):
         return fallback
     try:
         from cv2_enumerate_cameras import enumerate_cameras
+
         api = getattr(cv2, "CAP_" + backend)
-        cameras = enumerate_cameras(api)
-        match = next((c for c in cameras if c.index == index and c.backend == api), None)
+        devices = enumerate_cameras(api)
+        match = next((c for c in devices if c.index == index and c.backend == api), None)
         if not match or not match.path:
             return fallback
         path = match.path.casefold()
-        if sum((c.path or "").casefold() == path for c in cameras) != 1:
+        if sum((c.path or "").casefold() == path for c in devices) != 1:
             return fallback
         enum = getattr(cv2.videoio_registry, "enumerateDevices", None)
         if enum and {d.cam_idx: d.cam_name for d in enum(api)}.get(index) != match.name:
@@ -80,7 +92,10 @@ def windows_device(index, backend):
 
 
 def identify(spec, backend="MSMF"):
-    """Fail closed if the backend cannot verify an ID. Stream URLs stay private."""
+    """Return the identity of a camera, without a key when the identity cannot be verified.
+
+    Stream addresses are never included because they can contain credentials.
+    """
     if not isinstance(spec, int):
         return Device("Stream")
     fallback = Device(f"Camera {spec}")

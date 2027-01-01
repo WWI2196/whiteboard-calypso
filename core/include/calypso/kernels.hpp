@@ -59,7 +59,7 @@ enum class ComposeMode : int { Colour = 0, Mono = 1, Dark = 2 };
 void compose(const uint8_t* norm, const uint8_t* alpha, const uint8_t* gate, int h, int w,
              float t_floor, float t_full, float gamma, ComposeMode mode, uint8_t* out);
 
-// Presenter occlusion (StableBoard)
+// Writing behind a person (StableBoard)
 
 // Per-pixel luminance range over `n` frames in an n×h×w grayscale stack.
 void range_over_frames(const uint8_t* stack, int n, int h, int w, uint8_t* out);

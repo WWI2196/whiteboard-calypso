@@ -1,4 +1,4 @@
-"""Shape, colour and live markerless updates for the headset preset."""
+"""Shape, colour and live updates of the VR preset without markers."""
 
 import cv2
 import numpy as np
@@ -7,24 +7,24 @@ import pytest
 from calypso.enhance import Cleaner
 from calypso.pipeline import Pipeline
 from calypso.quality import measure
-from scenes import load_strong as load
 from scenes import camera_corners, corner_error, render
+from scenes import load_strong as load
 
 
 @pytest.mark.parametrize("small", [False, True])
 def test_adjacent_dark_lines_keep_their_gap_and_pigments(small):
     # Closely spaced pen lines and faded colour on an uneven, warm board.
     page = np.full((300, 460, 3), [163, 188, 203], np.float32)
-    page *= np.linspace(.84, 1.12, 460)[None, :, None]
+    page *= np.linspace(0.84, 1.12, 460)[None, :, None]
     for x in [60, 65, 126, 133]:
-        page[51:129, x] *= .27
-    page[104:107, 230:390] *= [.96, .51, .28]
-    page[173:175, 52:211] *= [.36, .47, .95]
-    page[185:189, 52:211] *= [.27, .9, .92]
+        page[51:129, x] *= 0.27
+    page[104:107, 230:390] *= [0.96, 0.51, 0.28]
+    page[173:175, 52:211] *= [0.36, 0.47, 0.95]
+    page[185:189, 52:211] *= [0.27, 0.9, 0.92]
     cv2.rectangle(page, (246, 174), (372, 247), (36, 37, 39), 2)
     cv2.line(page, (246, 174), (372, 247), (36, 37, 39), 1, cv2.LINE_AA)
-    page = cv2.GaussianBlur(page, (0, 0), .91)
-    page += np.random.default_rng(54).normal(0, .5, page.shape)
+    page = cv2.GaussianBlur(page, (0, 0), 0.91)
+    page += np.random.default_rng(54).normal(0, 0.5, page.shape)
     page = np.uint8(page)
     cleaner = Cleaner("scan")
     cleaner.quality = measure(page, np.float32([[0, 0], [460, 0], [460, 300], [0, 300]]))
@@ -75,7 +75,7 @@ def test_vr_finds_board_and_updates_after_a_crossing(yaw):
 def test_low_contrast_foreground_cannot_leave_colour_on_board():
     from calypso.occlusion import StableBoard
 
-    # The upper part of the presenter differs very little in luminance
+    # The upper part of the person differs very little in luminance
     # from the dim board. Cleaning amplifies that subtle hue shift.
     board = np.full((400, 640, 3), (124, 133, 139), np.uint8)
     white = np.full_like(board, 255)
@@ -85,8 +85,10 @@ def test_low_contrast_foreground_cannot_leave_colour_on_board():
     for i in range(40):
         x = min(420, 138 + i * 24)
         raw, cleaned = board.copy(), white.copy()
-        for image, shirt, head in [(raw, (58, 59, 55), (95, 120, 145)),
-                                   (cleaned, (40, 40, 40), (0, 140, 246))]:
+        for image, shirt, head in [
+            (raw, (58, 59, 55), (95, 120, 145)),
+            (cleaned, (40, 40, 40), (0, 140, 246)),
+        ]:
             cv2.rectangle(image, (x - 85, 190), (x + 85, 399), shirt, -1)
             cv2.circle(image, (x, 135), 72, head, -1)
         # A separate coloured stroke should still appear while they stand there.

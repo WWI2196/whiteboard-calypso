@@ -1,15 +1,15 @@
-"""Test runs: Calypso over every recorded clip, one results table.
+"""Evaluation of every recorded test clip in one table.
 
     uv run python bench/runs.py                      # clips/clips.toml -> bench/runs.md
     uv run python bench/runs.py --clips other.toml --out logs/
-    uv run python bench/runs.py --demo               # make 3 synthetic clips first (try it)
+    uv run python bench/runs.py --demo               # create and evaluate 3 rendered clips
 
-Runs the pipeline over each clip in clips.toml on the clip's own clock. Writes per clip:
-logs/<clip>.csv, the board at the middle and end, and the worst frame with true (green)
-and found (red) corners. Then one Markdown table.
+Every clip is processed with its own clock. The output contains logs/<clip>.csv, the board at the
+middle and the end, the worst frame with the true corners (green) and the detected corners (red),
+and one Markdown table.
 
-Corner error is the largest distance to the hand-marked corners. Correct means under 15 px
-at 1080p, scaled with clip height (same rule as bench/stress.py).
+The corner error is the largest distance to the marked corners. A result is correct below 15 px at
+1080p, scaled with the height of the clip, as in bench/stress.py.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ CONDITIONS = ("angle", "distance_m", "lighting", "person", "markers")
 
 
 def settings_for(clip: dict, base: Path | None = None):
+    """Return the settings for one clip."""
     s = load_settings(clip.get("preset", "classroom"))
     if clip.get("board"):
         s.board.size_cm = clip["board"]
@@ -52,6 +53,7 @@ def settings_for(clip: dict, base: Path | None = None):
 
 
 def run_clip(clip: dict, base: Path, out: Path) -> dict:
+    """Process one clip and return its results."""
     path = base / clip["file"]
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
@@ -64,8 +66,28 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
     worst = (-1.0, None, None, None, -1)
     log_fh = open(out / f"{stem}.csv", "w", newline="")
     log = csv.writer(log_fh)
-    log.writerow(["frame", "t", "status", "method", "markers", "camera", "x0", "y0", "x1", "y1", "x2",
-                  "y2", "x3", "y3", "error_px", *[f"{k}_ms" for k in STAGES], "total_ms", "warnings"])
+    log.writerow(
+        [
+            "frame",
+            "t",
+            "status",
+            "method",
+            "markers",
+            "camera",
+            "x0",
+            "y0",
+            "x1",
+            "y1",
+            "x2",
+            "y2",
+            "x3",
+            "y3",
+            "error_px",
+            *[f"{k}_ms" for k in STAGES],
+            "total_ms",
+            "warnings",
+        ]
+    )
     i, frame_h = 0, 1080
     t0 = time.perf_counter()
     while True:
@@ -97,10 +119,21 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
             key = w.split(":")[0].split("(")[0].strip()
             warn[key] = warn.get(key, 0) + 1
         c = r.corners.ravel().tolist() if r.corners is not None else [""] * 8
-        log.writerow([i, f"{i / fps:.3f}", r.status, r.method, r.detection.markers if r.detection else 0,
-                      r.camera, *[f"{v:.1f}" if v != "" else "" for v in c],
-                      "" if err is None else f"{err:.2f}", *[f"{stage_ms[k][-1]:.2f}" for k in STAGES],
-                      f"{total_ms[-1]:.2f}", "; ".join(r.warnings)])
+        log.writerow(
+            [
+                i,
+                f"{i / fps:.3f}",
+                r.status,
+                r.method,
+                r.detection.markers if r.detection else 0,
+                r.camera,
+                *[f"{v:.1f}" if v != "" else "" for v in c],
+                "" if err is None else f"{err:.2f}",
+                *[f"{stage_ms[k][-1]:.2f}" for k in STAGES],
+                f"{total_ms[-1]:.2f}",
+                "; ".join(r.warnings),
+            ]
+        )
         if r.board_view is not None and i in (n_total // 2, n_total - 1):
             cv2.imwrite(
                 str(out / f"{stem}_board_{'mid' if i == n_total // 2 else 'end'}.jpg"), r.board_view
@@ -115,8 +148,16 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
             cv2.polylines(img, [worst[2].astype(np.int32)], True, (0, 220, 0), 2, cv2.LINE_AA)
         if worst[3] is not None:
             cv2.polylines(img, [worst[3].astype(np.int32)], True, (0, 0, 255), 2, cv2.LINE_AA)
-        cv2.putText(img, f"frame {worst[4]}  error {worst[0]:.1f} px  green=true red=found", (20, 40),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 2, cv2.LINE_AA)
+        cv2.putText(
+            img,
+            f"frame {worst[4]}  error {worst[0]:.1f} px  green=true red=found",
+            (20, 40),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1.0,
+            (0, 0, 255),
+            2,
+            cv2.LINE_AA,
+        )
         cv2.imwrite(str(out / f"{stem}_worst.jpg"), img)
     tol = 15.0 * frame_h / 1080
     e = np.array(errs) if errs else np.array([np.nan])
@@ -140,19 +181,29 @@ def run_clip(clip: dict, base: Path, out: Path) -> dict:
 
 
 def _pct(x):
+    """Format a share as a percentage."""
     return "-" if x != x else f"{100 * x:.0f}%"
 
 
 def _px(x):
+    """Format a distance in pixels."""
     return "-" if x != x else ("lost" if x == float("inf") else f"{x:.1f}")
 
 
 def table(results: list[dict]) -> str:
-    out = [f"Backend: {BACKEND}. Error = largest corner error vs hand-marked corners (px). "
-           "Correct = frames under 15 px at 1080p (scaled).", "",
-           "| # | Clip | " + " | ".join(c.replace("_m", " (m)") for c in CONDITIONS)
-           + " | Measured angle | Found | Correct | Median err | 95% err | Worst (frame) | ms/frame | FPS | Words read | Result | Notes |",
-           "|---|---|" + "---|" * len(CONDITIONS) + "---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|"]
+    """Format all results as a Markdown table."""
+    out = [
+        f"Backend: {BACKEND}. Error = largest corner error vs hand-marked corners (px). "
+        "Correct = frames under 15 px at 1080p (scaled).",
+        "",
+        "| # | Clip | "
+        + " | ".join(c.replace("_m", " (m)") for c in CONDITIONS)
+        + " | Measured angle | Found | Correct | Median err | 95% err | Worst (frame) | ms/frame "
+        "| FPS | Words read | Result | Notes |",
+        "|---|---|"
+        + "---|" * len(CONDITIONS)
+        + "---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|",
+    ]
     for k, r in enumerate(results, 1):
         c = r.get("clip", {})
         cond = " | ".join(str(c.get(x, "")) for x in CONDITIONS)
@@ -167,11 +218,19 @@ def table(results: list[dict]) -> str:
         if r["warnings"]:
             note += " Warnings: " + ", ".join(f"{k} x{v}" for k, v in sorted(r["warnings"].items()))
         ang = "-" if r["angle"] != r["angle"] else f"{r['angle']:.0f} deg"
-        out.append(f"| {k} | {r['file']} | {cond} | {ang} | {_pct(r['found'])} | {_pct(r['correct'])} | "
-                   f"{_px(r['median'])} | {_px(r['p95'])} | {_px(r['worst'])} ({r['worst_frame']}) | "
-                   f"{r['ms']:.1f} | {r['fps']:.0f} | {c.get('words', '')} | {c.get('result', '')} | {note.strip()} |")
-    out += ["", "Mean time per stage (ms):", "",
-            "| Clip | " + " | ".join(STAGES) + " |", "|---|" + "---:|" * len(STAGES)]
+        out.append(
+            f"| {k} | {r['file']} | {cond} | {ang} | {_pct(r['found'])} | {_pct(r['correct'])} | "
+            f"{_px(r['median'])} | {_px(r['p95'])} | {_px(r['worst'])} ({r['worst_frame']}) | "
+            f"{r['ms']:.1f} | {r['fps']:.0f} | {c.get('words', '')} | {c.get('result', '')} | "
+            f"{note.strip()} |"
+        )
+    out += [
+        "",
+        "Mean time per stage (ms):",
+        "",
+        "| Clip | " + " | ".join(STAGES) + " |",
+        "|---|" + "---:|" * len(STAGES),
+    ]
     for r in results:
         if "stages" in r:
             out.append(
@@ -181,17 +240,37 @@ def table(results: list[dict]) -> str:
 
 
 def make_demo(folder: Path) -> Path:
-    """Three synthetic clips with known corners."""
+    """Create three rendered clips with known corners."""
     from calypso.clips import dump
     from scenes import QUAD_30, QUAD_55, render
 
     folder.mkdir(parents=True, exist_ok=True)
-    specs = [("demo_30deg_markers.mp4", QUAD_30, True, None, dict(angle=30, markers=True, person="none")),
-             ("demo_55deg_person.mp4", QUAD_55, True, "walk", dict(angle=55, markers=True, person="walking")),
-             ("demo_30deg_edges_person.mp4", QUAD_30, False, "walk", dict(angle=30, markers=False, person="walking"))]
+    specs = [
+        (
+            "demo_30deg_markers.mp4",
+            QUAD_30,
+            True,
+            None,
+            dict(angle=30, markers=True, person="none"),
+        ),
+        (
+            "demo_55deg_person.mp4",
+            QUAD_55,
+            True,
+            "walk",
+            dict(angle=55, markers=True, person="walking"),
+        ),
+        (
+            "demo_30deg_edges_person.mp4",
+            QUAD_30,
+            False,
+            "walk",
+            dict(angle=30, markers=False, person="walking"),
+        ),
+    ]
     clips = []
     for name, quad, markers, person, cond in specs:
-        q = (np.float32(quad) * 2 / 3)
+        q = np.float32(quad) * 2 / 3
         vw = cv2.VideoWriter(str(folder / name), cv2.VideoWriter_fourcc(*"mp4v"), 10, (1280, 720))
         truth = None
         for k in range(60):
@@ -200,8 +279,15 @@ def make_demo(folder: Path) -> Path:
             truth = sc.corners
             vw.write(sc.frame)
         vw.release()
-        clip = {"file": name, **cond, "distance_m": 3, "lighting": "on",
-                "notes": "synthetic demo clip", "truth_frames": [0], "truth": [truth.round(1).tolist()]}
+        clip = {
+            "file": name,
+            **cond,
+            "distance_m": 3,
+            "lighting": "on",
+            "notes": "synthetic demo clip",
+            "truth_frames": [0],
+            "truth": [truth.round(1).tolist()],
+        }
         if markers:
             clip.update(board="120x90", marker_cm=10, margin_cm=2)
         else:
@@ -213,6 +299,7 @@ def make_demo(folder: Path) -> Path:
 
 
 def main(argv=None) -> list[dict]:
+    """Evaluate the clips and write the table."""
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

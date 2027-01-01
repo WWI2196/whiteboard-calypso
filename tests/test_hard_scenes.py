@@ -1,6 +1,8 @@
-"""Harder synthetic scenes: busy rooms, low light, motion blur, a person in a dim room.
-Same 15 px rule as bench/stress.py. Thresholds are the measured results minus one or two
-scenes; bench/stress.md has the full numbers."""
+"""Difficult rendered scenes: furnished rooms, low light, motion blur and a person in a dim room.
+
+The 15 px limit matches bench/stress.py. The thresholds are one or two scenes below the measured
+results, which are listed in bench/stress.md.
+"""
 
 import pytest
 
@@ -27,8 +29,15 @@ def rooms(markers=False, **kw):
     return out
 
 
-@pytest.mark.parametrize("kw,need", [({}, 15), (dict(exposure=0.35, noise=8), 14),
-                                     (dict(exposure=0.2, noise=10), 14), (dict(motion_blur=15), 12)])
+@pytest.mark.parametrize(
+    "kw,need",
+    [
+        ({}, 15),
+        (dict(exposure=0.35, noise=8), 14),
+        (dict(exposure=0.2, noise=10), 14),
+        (dict(motion_blur=15), 12),
+    ],
+)
 def test_edges_in_hard_rooms(kw, need):
     assert found(lambda: BoardFinder("edges"), rooms(**kw)) >= need
 
@@ -65,9 +74,9 @@ def test_tracker_keeps_the_board_when_a_person_walks_into_a_dim_busy_room():
 
 
 def test_tracker_does_not_relock_onto_another_object():
-    """Fixed camera: a consistent detection of a bigger object elsewhere (a door) is not
-    the board coming back into view."""
+    """With a stationary camera, a larger object elsewhere must not replace the board."""
     import numpy as np
+
     board = np.float32([[600, 300], [1100, 280], [1100, 650], [600, 640]])
     door = np.float32([[1300, 100], [1700, 100], [1700, 1000], [1300, 1000]])
     t = Tracker()

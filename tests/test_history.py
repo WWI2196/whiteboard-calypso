@@ -1,4 +1,4 @@
-"""Board history: pre-erase snapshots, periodic states, rewind data and the lecture PDF."""
+"""Board history: snapshots before erasures, periodic states, rewind data and the lecture PDF."""
 
 import json
 import re
@@ -15,7 +15,7 @@ LINES = ["first line of notes", "second line x^2 + 1", "third: H = K[R|t]", "fou
 
 
 def written(n_lines, erased=()):
-    """A clean board (white, dark ink) with the first n lines written, some erased."""
+    """Return a clean board with the first n lines written and selected lines erased."""
     b = np.full((600, 800, 3), 255, np.uint8)
     for i in range(n_lines):
         if i not in erased:
@@ -65,7 +65,7 @@ def test_one_frame_flicker_is_not_an_erase():
 
 
 def test_board_reset_is_not_an_erase():
-    """A new lock / camera bump resets the kept board: compare afresh, save nothing."""
+    """A reset of the kept board starts a new comparison and saves nothing."""
     h = History(every_seconds=1000)
     feed(h, [written(4)] * 6, epoch=0)
     assert feed(h, [written(0)] * 6, t0=10, epoch=1) == []
@@ -107,6 +107,7 @@ def test_pdf_structure():
 def _pipeline():
     from calypso.pipeline import Pipeline
     from scenes import load_strong as load
+
     s = load("classroom")
     s.board.size_cm, s.board.marker_cm, s.board.margin_cm = f"{BOARD_W}x{BOARD_H}", MARKER, MARGIN
     s.history.every_seconds = 1000
@@ -115,7 +116,7 @@ def _pipeline():
 
 
 def test_pipeline_write_then_erase_takes_pre_erase_snapshot():
-    """Camera scene: the board is written, then the bottom two lines are wiped."""
+    """Erasing two lines in a camera scene saves the board as it was before."""
     full = board_image()
     wiped = full.copy()
     wiped[440:800, 140:1080] = 245  # erase the 2nd and 3rd lines
@@ -132,11 +133,14 @@ def test_pipeline_write_then_erase_takes_pre_erase_snapshot():
     assert "pre-erase" in kinds
     snap = pipe.history.image([i.kind for i in pipe.history.items].index("pre-erase"))
     h = snap.shape[0]
-    assert ink_mask(snap)[int(0.5 * h / 4):int(0.85 * h / 4)].mean() > 0.01  # Recover the erased lines from history
+    assert (
+        ink_mask(snap)[int(0.5 * h / 4) : int(0.85 * h / 4)].mean() > 0.01
+    )  # Recover the erased lines from history
 
 
 def test_server_history_endpoints():
     from calypso.serve import BoardServer
+
     h = History()
     h.add(written(2), "pre-erase")
     srv = BoardServer("127.0.0.1", 0, history=h).start()
@@ -155,6 +159,7 @@ def test_server_history_endpoints():
 
 def test_export_command_writes_pdf(tmp_path):
     from calypso.cli import main
+
     full = board_image()
     wiped = full.copy()
     wiped[440:800, 140:1080] = 245
@@ -165,7 +170,23 @@ def test_export_command_writes_pdf(tmp_path):
         out.write(render(q, board=full if k < 40 else wiped, seed=k, size=(960, 540)).frame)
     out.release()
     pdf = tmp_path / "lecture.pdf"
-    assert main(["export", "--source", str(clip), "--pdf", str(pdf), "--board", "120x90",
-                 "--marker", "10", "--margin", "2"]) == 0
+    assert (
+        main(
+            [
+                "export",
+                "--source",
+                str(clip),
+                "--pdf",
+                str(pdf),
+                "--board",
+                "120x90",
+                "--marker",
+                "10",
+                "--margin",
+                "2",
+            ]
+        )
+        == 0
+    )
     data = pdf.read_bytes()
     assert data.startswith(b"%PDF") and int(re.search(rb"/Count (\d+)", data).group(1)) >= 2

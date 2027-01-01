@@ -2,6 +2,7 @@
 #    uv export --frozen --format requirements-txt --no-hashes -o requirements-dev.txt
 -e .
 ./core
+clang-format==23.1.8
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 cv2-enumerate-cameras==1.4.0 ; sys_platform == 'win32'
@@ -28,3 +29,4 @@ pygments==2.21.0
 pytest==9.2.0
 pyyaml==6.0.4
     # via poethepoet
+ruff==0.17.8

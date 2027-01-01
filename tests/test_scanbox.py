@@ -1,13 +1,13 @@
-"""Scanner-style box on the camera window and corners moved by hand."""
+"""Board outline in the camera window and manual corner adjustment."""
 
 import numpy as np
 import pytest
-from scenes import QUAD_30, corner_error, render
 
 from calypso.overlay import draw_camera, magnifier
 from calypso.pipeline import FrameResult, Pipeline
 from calypso.scanbox import CornerEditor, ScanBox, guide_box
 from calypso.settings import load
+from scenes import QUAD_30, corner_error, render
 
 SIZE = (1920, 1080)
 
@@ -25,7 +25,9 @@ def test_box_glides_from_the_guide_onto_the_board():
     start = box.update(None, SIZE, 1 / 30)
     assert np.allclose(start, guide_box(SIZE))
     first = box.update(target, SIZE, 1 / 30)
-    assert 5 < corner_error(first, target) < corner_error(start, target)  # Animate toward the new corner positions
+    assert (
+        5 < corner_error(first, target) < corner_error(start, target)
+    )  # Animate toward the new corner positions
     for _ in range(20):  # 0.7 s at 30 fps
         shown = box.update(target, SIZE, 1 / 30)
     assert corner_error(shown, target) < 1.0
@@ -62,7 +64,9 @@ def test_manual_corners_drive_the_pipeline_until_back_to_auto():
     )  # The updated outline is wider
     pipe.set_corners(wide)
     r2 = pipe.process(sc.frame, now=0.3)
-    assert r2.size[0] / r2.size[1] > 2 * r.size[0] / r.size[1]  # A manual edit changes the board shape
+    assert (
+        r2.size[0] / r2.size[1] > 2 * r.size[0] / r.size[1]
+    )  # A manual edit changes the board shape
 
     pipe.clear_corners()
     for k in range(3):

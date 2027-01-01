@@ -1,4 +1,4 @@
-"""Exercise the desktop calibration controller without a camera or display."""
+"""Guided calibration without a camera or a display."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -67,13 +67,14 @@ def test_manual_poses_and_persistence(monkeypatch, tmp_path):
 
 def test_poor_fit_requires_confirmation(monkeypatch, tmp_path):
     from concurrent.futures import Future
+
     from calypso.calibrate import Calibration
 
     monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
     ui = Setup("0", (960, 540), None)
     ui.mode = "processing"
     ui.job = Future()
-    ui.job.set_result(Calibration(np.eye(3), np.zeros(5), ui.size, 2., 8))
+    ui.job.set_result(Calibration(np.eye(3), np.zeros(5), ui.size, 2.0, 8))
     ui.step(255, None, None)
     assert ui.mode == "review" and not ui.folder.exists()
     ui.step(13, None, None)
@@ -86,6 +87,7 @@ def test_demo_is_manual_and_never_reads_or_writes_profiles(monkeypatch):
     from calypso import guided
 
     live = Setup("1", (1920, 1080), None)
+
     def forbidden(*args):
         raise AssertionError("unexpected demo side effect")
 

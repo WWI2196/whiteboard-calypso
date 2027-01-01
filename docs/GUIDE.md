@@ -162,11 +162,6 @@ uv run poe export --source lecture.mp4 --pdf lecture.pdf
 
 `uv run poe runs-demo` does the same with three drawn clips.
 
-## Docker
-
-`docker compose up --build` starts a small version on `http://localhost:8000`. It uses the camera of the
-browser and has no VR room.
-
 ## Problems
 
 | Problem | What to do |

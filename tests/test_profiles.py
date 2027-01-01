@@ -1,4 +1,4 @@
-"""Lens selection follows hardware and actual frame geometry, never a USB slot."""
+"""The lens profile is selected by camera identity and frame size, not by camera number."""
 
 import json
 
@@ -6,21 +6,25 @@ import cv2
 import numpy as np
 import pytest
 
-from calypso import guided, camera_id
+from calypso import camera_id, guided
 from calypso.calibrate import Calibration
 from calypso.camera_id import Device
 from calypso.pipeline import Pipeline
 from calypso.settings import load
-
 
 SIZE = (960, 540)
 LENS = Device("Test camera", "unique-device")
 OTHER = Device("Test camera", "another-device")
 
 
-def sample(focal=750.):
-    return Calibration(np.array([[focal, 0., 480], [0., focal, 270], [0., 0., 1.]]),
-                       np.array([-.02, .03, .004, 0., 0.]), SIZE, .41, 15)
+def sample(focal=750.0):
+    return Calibration(
+        np.array([[focal, 0.0, 480], [0.0, focal, 270], [0.0, 0.0, 1.0]]),
+        np.array([-0.02, 0.03, 0.004, 0.0, 0.0]),
+        SIZE,
+        0.41,
+        15,
+    )
 
 
 @pytest.fixture
@@ -48,7 +52,7 @@ def drive(monkeypatch, pipe, *keys, connection=(1, LENS)):
 
 def test_profile_switch_restart_and_disable(folder, monkeypatch):
     pipe = Pipeline(load())
-    for name, f in [("a", 710.), ("b", 850.)]:
+    for name, f in [("a", 710.0), ("b", 850.0)]:
         folder.mkdir(parents=True, exist_ok=True)
         sample(f).save(folder / (name + ".json"))
     drive(monkeypatch, pipe, 9, ord("r"))
@@ -84,9 +88,9 @@ def test_resolution_identity_and_reconnect(folder, monkeypatch):
 
 
 def test_active_panel_shows_effective_parameters_while_browsing(folder, monkeypatch):
-    guided.save(folder, sample(950.))
+    guided.save(folder, sample(950.0))
     pipe = Pipeline(load())
-    pipe.set_calibration(sample(600.).scaled_to((1920, 1080)), "external.json")
+    pipe.set_calibration(sample(600.0).scaled_to((1920, 1080)), "external.json")
     guided.restore_profile(pipe, LENS, SIZE, initial=True)
     pipe.process(np.zeros((540, 960, 3), np.uint8))
     lines = []
@@ -106,7 +110,7 @@ def test_old_profile_requires_manual_adoption(folder, monkeypatch):
     drive(monkeypatch, pipe, ord("r"))
     assert old.exists() and guided.preference(folder)[1]
     guided.restore_profile(pipe, LENS, SIZE, initial=False)
-    assert pipe.calibration.K[0, 0] == 750.
+    assert pipe.calibration.K[0, 0] == 750.0
 
 
 def test_no_fallback_to_unselected_or_corrupt_profile(folder):

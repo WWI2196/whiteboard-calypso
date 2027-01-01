@@ -1,11 +1,10 @@
-"""Board geometry: corner order, the physical board model, and the board's true shape.
+"""Board geometry: corner order, physical dimensions and aspect ratio.
 
-The aspect-ratio estimate follows Zhang & He, "Whiteboard scanning and image
-enhancement", Digital Signal Processing 17(2), 2007, Section 2: from the four image corners
-of a rectangle, with square pixels and the principal point at the image centre, the camera
-focal length and the rectangle's width/height ratio can both be recovered. This is what
-stops text looking squashed when the camera sees the board from a steep angle and we
-don't know the board's size.
+The aspect ratio estimate follows Zhang and He, "Whiteboard scanning and image enhancement", Digital
+Signal Processing 17(2), 2007, Section 2. The four image corners of a rectangle determine the focal
+length of the camera and the width-to-height ratio of the rectangle, given square pixels and a
+principal point at the image centre. This preserves the proportions of the writing when the size of
+the board is unknown.
 """
 
 from __future__ import annotations
@@ -17,10 +16,11 @@ import numpy as np
 
 
 def shrink(img: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-    """cv2.resize with INTER_AREA to a smaller `size` (w, h), quick for every camera.
+    """Reduce an image to `size` (w, h) with area interpolation at a predictable speed.
 
-    OpenCV is about 35 times slower when the factor is not a whole number (1080p to 480 pixels is
-    4 times, 1280x720 is 2.67). So stretch a little to the next whole multiple first."""
+    INTER_AREA is about 35 times slower with a fractional factor. The image is therefore first
+    resized to the nearest whole multiple of the target size.
+    """
     h, w = img.shape[:2]
     if w > size[0] and h > size[1]:
         whole = tuple(n * max(2, round(a / n)) for a, n in zip((w, h), size))
@@ -45,25 +45,25 @@ def line_through(p, q) -> np.ndarray:
 
 
 def max_corner_distance(a: np.ndarray, b: np.ndarray) -> float:
-    """Compare two outlines corner by corner. Returns the largest distance in pixels."""
+    """Return the largest distance between corresponding corners in pixels."""
     return float(
         np.max(np.linalg.norm(np.asarray(a, np.float64) - np.asarray(b, np.float64), axis=1))
     )
 
 
 def quad_diagonal(q: np.ndarray) -> float:
-    """The longer diagonal in pixels: how large the board looks in the picture."""
+    """Return the length of the longer diagonal in pixels."""
     q = np.asarray(q, np.float64)
     return float(max(np.linalg.norm(q[2] - q[0]), np.linalg.norm(q[3] - q[1])))
 
 
 @dataclass
 class BoardModel:
-    """Physical layout of a board with ArUco markers, in any unit (cm is convenient).
+    """Physical layout of a board with ArUco markers, in any unit of length.
 
-    Markers 0..3 sit at the TL, TR, BR, BL corners, `margin` in from both board edges, each
-    `marker` wide. Measure the real board once; then the board is found even when only 2
-    markers are visible, and its true shape is known.
+    Markers 0 to 3 are at the TL, TR, BR and BL corners. Each is `marker` wide and lies `margin`
+    inside both board edges. With these measurements, two visible markers locate the board and its
+    aspect ratio is known.
     """
 
     width: float = 120.0
@@ -72,38 +72,41 @@ class BoardModel:
     margin: float = 2.0
 
     def marker_corners(self, i: int) -> np.ndarray:
-        """Board coordinates of marker i's 4 corners, in ArUco order (TL, TR, BR, BL)."""
+        """Return the board coordinates of a marker's corners in ArUco order (TL, TR, BR, BL)."""
         m, s, W, H = self.margin, self.marker, self.width, self.height
         x0, y0 = [(m, m), (W - m - s, m), (W - m - s, H - m - s), (m, H - m - s)][i]
         return np.float32([[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s]])
 
     @property
     def board_corners(self) -> np.ndarray:
-        """The four corners of the real board, in its own unit (cm)."""
+        """Return the corners of the physical board in its own unit."""
         return np.float32([[0, 0], [self.width, 0], [self.width, self.height], [0, self.height]])
 
     @property
     def aspect(self) -> float:
-        """Width divided by height."""
+        """Return the width divided by the height."""
         return self.width / self.height
 
     @classmethod
-    def parse(cls, size: str, marker: float = 6.0, margin: float = 2.0) -> "BoardModel":
-        """'120x90' -> BoardModel(120, 90, marker, margin)."""
+    def parse(cls, size: str, marker: float = 6.0, margin: float = 2.0) -> BoardModel:
+        """Create a model from text: "120x90" gives BoardModel(120, 90, marker, margin)."""
         w, h = map(float, size.lower().replace(" ", "").split("x"))
         return cls(w, h, marker, margin)
 
 
-def estimate_aspect(corners: np.ndarray, image_size: tuple[int, int],
-                    default_fov_deg: float = 70.0, K: np.ndarray | None = None) -> tuple[float | None, float | None]:
-    """Width/height of the real rectangle seen as `corners` (TL, TR, BR, BL), and the
-    focal length in pixels, after Zhang & He (2007).
+def estimate_aspect(
+    corners: np.ndarray,
+    image_size: tuple[int, int],
+    default_fov_deg: float = 70.0,
+    K: np.ndarray | None = None,
+) -> tuple[float | None, float | None]:
+    """Estimate the width-to-height ratio of a rectangle and the focal length in pixels.
 
-    Returns (aspect, focal). focal is None when it cannot be recovered (board seen almost
-    head-on in one direction); then a typical webcam field of view is assumed, which
-    hardly matters because head-on views barely distort the shape. aspect is None when
-    the geometry is inconsistent (e.g. corners from a non-rectangle). With a calibrated K
-    the focal length and principal point come from K instead.
+    The method of Zhang and He (2007) is applied to `corners` in TL, TR, BR, BL order. Return
+    (aspect, focal). `focal` is None when it cannot be recovered, as in a nearly frontal view. A
+    typical webcam field of view is then assumed, which has little effect because a frontal view is
+    barely distorted. `aspect` is None when the corners are inconsistent with a rectangle. A
+    calibrated `K` supplies the focal length and the principal point.
     """
     w_img, h_img = image_size
     u0, v0 = w_img / 2.0, h_img / 2.0
@@ -153,7 +156,7 @@ def estimate_aspect(corners: np.ndarray, image_size: tuple[int, int],
 
 
 def output_size(aspect: float, long_side: int) -> tuple[int, int]:
-    """Pixel size (w, h) of the rectified board for a width/height ratio."""
+    """Return the pixel size (w, h) of the rectified board for an aspect ratio."""
     if aspect >= 1:
         return int(long_side), max(1, int(round(long_side / aspect)))
     return max(1, int(round(long_side * aspect))), int(long_side)
@@ -161,7 +164,7 @@ def output_size(aspect: float, long_side: int) -> tuple[int, int]:
 
 @dataclass
 class Pose:
-    """From where the camera sees the board."""
+    """Position of the camera relative to the board."""
 
     angle_deg: float  # Angle between the board normal and the ray to its centre
     distance_cm: float | None  # Distance when the board size is known
@@ -170,32 +173,39 @@ class Pose:
 
 
 def camera_matrix(focal: float, image_size: tuple[int, int]) -> np.ndarray:
-    """The camera matrix K. It turns a direction in front of the camera into a pixel.
+    """Return the camera matrix K, which maps a direction to a pixel.
 
-    focal: the focal length in pixels. The middle of the picture is (w/2, h/2)."""
+    `focal` is in pixels. The principal point is the image centre (w / 2, h / 2).
+    """
     w, h = image_size
     return np.array([[focal, 0, w / 2.0], [0, focal, h / 2.0], [0, 0, 1.0]])
 
 
 def uncertain_lens(corners, image_size, focal):
-    """Small outlines lack enough precision for extreme inferred focal lengths.
+    """Return whether an outline is too small to support an extreme focal length estimate.
 
-    Both image share and actual pixel count matter. Cropping an image to
-    the sheet can change the former without adding a single new sample.
+    Both the share of the image and the number of pixels are checked. Cropping an image to the board
+    increases the share without adding information.
     """
     width, height = image_size
     area = cv2.contourArea(np.float32(corners))
-    return (area < max(320 * 240, .04 * width * height)
-            and (focal is None or not .48 * width < focal < 1.1 * width))
+    return area < max(320 * 240, 0.04 * width * height) and (
+        focal is None or not 0.48 * width < focal < 1.1 * width
+    )
 
 
-def board_pose(corners: np.ndarray, image_size: tuple[int, int], K: np.ndarray | None = None,
-               board_size: tuple[float, float] | None = None, default_fov_deg: float = 70.0) -> Pose | None:
-    """Viewing angle (and distance, if the board size is known) from the 4 corners.
+def board_pose(
+    corners: np.ndarray,
+    image_size: tuple[int, int],
+    K: np.ndarray | None = None,
+    board_size: tuple[float, float] | None = None,
+    default_fov_deg: float = 70.0,
+) -> Pose | None:
+    """Estimate the viewing angle, and the distance when the size of the board is known.
 
-    The board is the plane Z = 0, so its homography is H = K [r1 r2 t] up to scale.
-    K comes from calibration, else from the Zhang-He focal estimate, else a 70 degree lens.
-    Near head-on the focal length can't be estimated, but the angle is then small anyway.
+    The board is the plane Z = 0, so its homography is H = K [r1 r2 t] up to scale. K comes from the
+    calibration, the focal length estimate or an assumed 70 degree lens. The focal length cannot be
+    estimated in a frontal view, but the viewing angle is then small in any case.
     """
     aspect, focal = estimate_aspect(corners, image_size, default_fov_deg, K)
     if K is not None:

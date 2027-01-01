@@ -1,30 +1,66 @@
-"""Camera calibration, lens undistortion and the DLT, on synthetic views."""
+"""Camera calibration, lens correction and the DLT, on rendered views."""
 
 import cv2
 import numpy as np
 import pytest
 
-from calypso.calibrate import (Calibration, Collector, Undistorter, decompose_projection,
-                               dlt_projection_matrix, make_charuco_sheet)
+from calypso.calibrate import (
+    Calibration,
+    Collector,
+    Undistorter,
+    decompose_projection,
+    dlt_projection_matrix,
+    make_charuco_sheet,
+)
 from calypso.detect import BoardFinder
 from calypso.pipeline import Pipeline
 from calypso.settings import load
-from scenes import (MARGIN, MARKER, QUAD_30, camera_corners, corner_error, distort_frame,
-                    lens_matrix, render)
+from scenes import (
+    MARGIN,
+    MARKER,
+    QUAD_30,
+    camera_corners,
+    corner_error,
+    distort_frame,
+    lens_matrix,
+    render,
+)
 
 SIZE = (1920, 1080)
 K = lens_matrix(1400.0, SIZE)
 DIST = np.array([-0.25, 0.08, 0.0, 0.0, 0.0])
-POSES = [(0, 0, (0, 0)), (25, 10, (-8, 4)), (-25, -10, (8, -4)), (35, -15, (5, 6)), (-35, 15, (-5, -6)),
-         (15, 25, (10, 0)), (-15, -25, (-10, 0)), (30, 0, (0, 8)), (-30, 0, (0, -8)), (0, 30, (12, 5)),
-         (0, -30, (-12, -5)), (20, 20, (-6, 7)), (-20, -20, (6, -7)), (40, 5, (3, -3)), (-40, -5, (-3, 3))]
+POSES = [
+    (0, 0, (0, 0)),
+    (25, 10, (-8, 4)),
+    (-25, -10, (8, -4)),
+    (35, -15, (5, 6)),
+    (-35, 15, (-5, -6)),
+    (15, 25, (10, 0)),
+    (-15, -25, (-10, 0)),
+    (30, 0, (0, 8)),
+    (-30, 0, (0, -8)),
+    (0, 30, (12, 5)),
+    (0, -30, (-12, -5)),
+    (20, 20, (-6, 7)),
+    (-20, -20, (6, -7)),
+    (40, 5, (3, -3)),
+    (-40, -5, (-3, 3)),
+]
 
 
 def sheet_view(yaw, pitch, shift, seed=0):
+    """Render a view of the calibration sheet."""
     sheet = cv2.cvtColor(make_charuco_sheet(dpi=150), cv2.COLOR_GRAY2BGR)
     h, w = sheet.shape[:2]
-    corners = camera_corners(yaw, pitch, distance_cm=55, shift=shift, f=K[0, 0], size=SIZE,
-                             board_cm=(w / 150 * 2.54, h / 150 * 2.54))
+    corners = camera_corners(
+        yaw,
+        pitch,
+        distance_cm=55,
+        shift=shift,
+        f=K[0, 0],
+        size=SIZE,
+        board_cm=(w / 150 * 2.54, h / 150 * 2.54),
+    )
     Hm = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), corners)
     frame = np.full((SIZE[1], SIZE[0], 3), 110, np.uint8)
     cv2.warpPerspective(
@@ -37,6 +73,7 @@ def sheet_view(yaw, pitch, shift, seed=0):
 
 @pytest.fixture(scope="module")
 def calibration():
+    """Calibrate the camera from rendered views."""
     col = Collector()
     for i, (yaw, pitch, shift) in enumerate(POSES):
         col.add(sheet_view(yaw, pitch, shift, i))
@@ -108,11 +145,18 @@ def test_missing_calibration_file_is_rejected():
 
 
 def test_dlt_recovers_the_camera_from_a_cube():
-    """DLT: known 3D points (a cube's corners and edge points), Ap = 0 by SVD,
-    then P = K [R | t] by RQ decomposition."""
+    """Known points on a cube determine P = K [R | t] by SVD and RQ decomposition."""
     g = np.linspace(0, 20, 5)
-    cube = np.array([[x, y, z] for x in g for y in g for z in g
-                     if (x in (0, 20)) + (y in (0, 20)) + (z in (0, 20)) >= 2], np.float64)
+    cube = np.array(
+        [
+            [x, y, z]
+            for x in g
+            for y in g
+            for z in g
+            if (x in (0, 20)) + (y in (0, 20)) + (z in (0, 20)) >= 2
+        ],
+        np.float64,
+    )
     R, _ = cv2.Rodrigues(np.array([0.3, -0.5, 0.1]))
     t = np.array([-10.0, -5.0, 90.0])
     Kt = np.array([[1200.0, 0, 950], [0, 1180.0, 530], [0, 0, 1]])
@@ -135,9 +179,9 @@ def test_dlt_needs_six_points():
 
 
 def test_calibrate_command_on_a_recorded_video(tmp_path, capsys):
-    """End to end: `calypso calibrate --source video` reads frames, keeps distinct views,
-    writes the JSON. mp4v compression also tests ChArUco detection on real codec output."""
+    """The command reads a compressed video, selects distinct views and writes the JSON file."""
     from calypso.cli import main
+
     video = tmp_path / "sheet.mp4"
     vw = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 10, SIZE)
     for i, (yaw, pitch, shift) in enumerate(POSES):

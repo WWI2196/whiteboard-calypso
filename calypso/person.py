@@ -1,11 +1,10 @@
-"""Optional pretrained person segmentation (MediaPipe), to help StableBoard.
+"""Optional person segmentation with a pretrained MediaPipe model.
 
-Uses MediaPipe's Tasks API ImageSegmenter with the "selfie multiclass" model, as
-ishaanseth/lecture-pdf-maker does (credited). The model is Google's and pretrained; nothing
-is trained here. Cite: MediaPipe Image Segmenter, selfie_multiclass_256x256 (Google, Apache-2.0).
+The MediaPipe Tasks ImageSegmenter runs the selfie_multiclass_256x256 model (Google, Apache-2.0), as
+in ishaanseth/lecture-pdf-maker. The model is used without further training.
 
-Install with `uv sync --extra person`, download the model once with `calypso models`,
-then run with `--segmenter`. Without it, Calypso relies on StableBoard's motion logic alone.
+Install it with `uv sync --extra person` and download the model with `calypso models`. Without the
+model, StableBoard detects people from motion alone.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
 
 
 def download_model(dest_dir: Path = MODEL_DIR) -> Path:
-    """Fetch the segmentation model once (run by `calypso models`)."""
+    """Download the segmentation model if it is not present."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / MODEL_NAME
     if not dest.exists():
@@ -39,23 +38,22 @@ def download_model(dest_dir: Path = MODEL_DIR) -> Path:
 
 
 def available() -> bool:
-    """No network access or heavyweight import during discovery."""
+    """Return whether the model and MediaPipe are installed, without importing MediaPipe."""
     return (MODEL_DIR / MODEL_NAME).is_file() and importlib.util.find_spec("mediapipe") is not None
 
 
-def refine_person(probability, image, threshold=.5, soft=False):
-    """Use the camera edges to refine a model's low-resolution confidence.
+def refine_person(probability, image, threshold=0.5, soft=False):
+    """Refine the low-resolution confidence of the model with the edges of the camera image.
 
-    A thin finger may have lower confidence than the palm. Accept such
-    pixels only when connected to a confident core. Isolated weak shapes
-    are frequently marker writing or shadows.
+    A thin finger can have a lower confidence than the palm. Weak pixels are accepted only when they
+    connect to a confident region, because isolated weak shapes are often writing or shadows.
 
-    soft: also return the outline with soft edges (0 to 1), for drawing the person.
+    With `soft`, an outline with soft edges from 0 to 1 is also returned for drawing.
     """
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     prob = cv2.resize(probability, gray.shape[::-1], interpolation=cv2.INTER_LINEAR)
-    filtered = cv2.ximgproc.guidedFilter(gray, prob, 4, 100.)
-    weak = np.uint8(filtered >= threshold * .58)
+    filtered = cv2.ximgproc.guidedFilter(gray, prob, 4, 100.0)
+    weak = np.uint8(filtered >= threshold * 0.58)
     _, labels = cv2.connectedComponents(weak)
     seeds = np.unique(labels[filtered >= threshold])
     seeds = seeds[seeds != 0]
@@ -63,16 +61,17 @@ def refine_person(probability, image, threshold=.5, soft=False):
         mask, edge = np.zeros_like(weak), np.zeros_like(filtered)
     else:
         mask = np.uint8(np.isin(labels, seeds))
-        edge = np.clip((filtered - .3) / .25, 0, 1) * mask
+        edge = np.clip((filtered - 0.3) / 0.25, 0, 1) * mask
     return (mask, edge) if soft else mask
 
 
 def board_in_shadow(mask: np.ndarray, raw: np.ndarray, kept: np.ndarray) -> np.ndarray | None:
-    """The parts of a person mask that are only the person's shadow on the board, or None.
+    """Return the parts of a person mask that are only a shadow on the board, or None.
 
-    The model takes the shadow between an arm and a face for the person, and what is written there
-    would wait until they leave. A shadow is smooth and has no colour, like a plain grey shirt, but
-    the writing of the board shows through it. mask, raw (camera) and kept (clean) at board size."""
+    The model can include the shadow between an arm and a face, which would delay the writing there.
+    A shadow is smooth and neutral, like a plain grey shirt, but existing writing remains visible
+    through it. `mask`, `raw` (camera) and `kept` (clean board) have the size of the board.
+    """
     size = 480, max(8, round(480 * raw.shape[0] / raw.shape[1]))
     inside = cv2.resize(np.uint8(mask), size, interpolation=cv2.INTER_NEAREST)
     x, y, w, h = cv2.boundingRect(inside)
@@ -88,15 +87,17 @@ def board_in_shadow(mask: np.ndarray, raw: np.ndarray, kept: np.ndarray) -> np.n
     bare = cv2.GaussianBlur(np.float32(cv2.morphologyEx(small, cv2.MORPH_CLOSE, disk)), (0, 0), 1.2)
     b, g, r = cv2.split(bare / np.float32(paper))
     high, low = cv2.max(cv2.max(b, g), r), cv2.min(cv2.min(b, g), r)
-    level = cv2.log(cv2.max(high, .02))
-    plain = (cv2.absdiff(level, cv2.GaussianBlur(level, (0, 0), 3)) < .05) & (high - low < .14 * high)
-    plain = np.uint8(plain & (high > .3) & (high < 1.1)) & inside
+    level = cv2.log(cv2.max(high, 0.02))
+    plain = (cv2.absdiff(level, cv2.GaussianBlur(level, (0, 0), 3)) < 0.05) & (
+        high - low < 0.14 * high
+    )
+    plain = np.uint8(plain & (high > 0.3) & (high < 1.1)) & inside
     plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
     if not plain.any():
         return None
 
     def strokes(board):
-        """Only the pen strokes: a little blur minus a lot of blur. The light falls away."""
+        """Isolate pen strokes with a difference of Gaussians."""
         tone = cv2.log(np.float32(cv2.cvtColor(board, cv2.COLOR_BGR2GRAY)) + 8)
         return cv2.GaussianBlur(tone, (0, 0), 1) - cv2.GaussianBlur(tone, (0, 0), 4)
 
@@ -107,29 +108,41 @@ def board_in_shadow(mask: np.ndarray, raw: np.ndarray, kept: np.ndarray) -> np.n
     written = (ink > 3e-4) & (plain > 0)
     n, parts = cv2.connectedComponents(plain)
     both = np.bincount(parts[written], minlength=n)
-    seen = np.bincount(parts[written & (alike > .5)], minlength=n)
-    board = (seen > 300) & (seen > .5 * both)
+    seen = np.bincount(parts[written & (alike > 0.5)], minlength=n)
+    board = (seen > 300) & (seen > 0.5 * both)
     board[0] = False
     if not board.any():
         return None
     found = np.zeros(size[::-1], np.uint8)
     clear = cv2.dilate(np.uint8(board[parts]), np.ones((5, 5), np.uint8)) & inside
-    # Soft shadow boundaries can leave a thin grey residual. Hands usually produce wider or chromatic changes.
+    # Soft shadow boundaries can leave a thin grey residual. Hands usually produce wider or
+    # chromatic changes.
     rest = inside & (1 - clear)
-    rim = rest & (1 - cv2.dilate(cv2.morphologyEx(rest, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8)),
-                                 np.ones((3, 3), np.uint8)))
-    rim &= np.uint8((high - low < .14 * high) & (high > .3)) & cv2.dilate(clear, np.ones((21, 21), np.uint8))
+    rim = rest & (
+        1
+        - cv2.dilate(
+            cv2.morphologyEx(rest, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8)),
+            np.ones((3, 3), np.uint8),
+        )
+    )
+    rim &= np.uint8((high - low < 0.14 * high) & (high > 0.3)) & cv2.dilate(
+        clear, np.ones((21, 21), np.uint8)
+    )
     found[part] = clear | rim
     return cv2.resize(found, mask.shape[1::-1], interpolation=cv2.INTER_NEAREST) > 0
 
 
 class PersonSegmenter:
-    """Finds the person with MediaPipe. Google trained the model."""
+    """Person segmentation with the pretrained MediaPipe model."""
 
-    def __init__(self, model: Path | None = None, threshold: float = 0.5, dilate_px: int = 5,
-                 work_width: int = 640):
-        """Load the model from the models folder. dilate_px makes the outline a little wider, to be
-        safe."""
+    def __init__(
+        self,
+        model: Path | None = None,
+        threshold: float = 0.5,
+        dilate_px: int = 5,
+        work_width: int = 640,
+    ):
+        """Load the model. `dilate_px` widens the mask as a safety margin."""
         try:
             import mediapipe as mp
             from mediapipe.tasks.python import BaseOptions, vision
@@ -146,7 +159,9 @@ class PersonSegmenter:
         opts = vision.ImageSegmenterOptions(
             base_options=BaseOptions(model_asset_buffer=model.read_bytes()),
             running_mode=vision.RunningMode.VIDEO,
-            output_confidence_masks=True, output_category_mask=False)
+            output_confidence_masks=True,
+            output_category_mask=False,
+        )
         self.seg = vision.ImageSegmenter.create_from_options(opts)
         self.threshold = threshold
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilate_px + 1,) * 2)
@@ -157,7 +172,7 @@ class PersonSegmenter:
         self.last = None  # Previous foreground mask in camera pixels
 
     def frame_mask(self, frame: np.ndarray) -> np.ndarray:
-        """Person mask (bool) at frame size."""
+        """Return a Boolean person mask at frame size."""
         h, w = frame.shape[:2]
         sw = min(self.work_width, w)
         small = cv2.cvtColor(shrink(frame, (sw, int(sw * h / w))), cv2.COLOR_BGR2RGB)
@@ -180,31 +195,37 @@ class PersonSegmenter:
         return cv2.dilate(m, self.kernel).astype(bool)
 
     def close(self):
-        """Free the model."""
+        """Release the model."""
         self.seg.close()
 
     def board_matte(
         self, frame_size: tuple[int, int], corners: np.ndarray, size: tuple[int, int]
     ) -> np.ndarray:
-        """How much of each board pixel is the person (float, 0 to 1), from the last frame seen.
-        The masks are wider than the person, to protect the board. This one is not."""
+        """Return the person's share of every board pixel, from 0 to 1, for the latest frame.
+
+        The protective masks are wider than the person. This one follows the outline closely.
+        """
         from .track import warp_board
+
         half = (max(8, size[0] // 2), max(8, size[1] // 2))
         scale = np.float32(self.soft.shape[::-1]) / np.float32(frame_size)
         matte = warp_board(self.soft, corners * scale, half)
         # Close gaps caused by light clothing that resembles the board.
-        solid = np.uint8(matte > .5)
+        solid = np.uint8(matte > 0.5)
         shapes, _ = cv2.findContours(1 - solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
         holes = np.zeros_like(solid)
-        cv2.drawContours(holes, [c for c in shapes if cv2.contourArea(c) < .01 * solid.size], -1, 1, -1)
+        cv2.drawContours(
+            holes, [c for c in shapes if cv2.contourArea(c) < 0.01 * solid.size], -1, 1, -1
+        )
         matte = cv2.GaussianBlur(np.maximum(matte, np.float32(holes)), (0, 0), 1.5)
         return cv2.resize(matte, size, interpolation=cv2.INTER_LINEAR)
 
     def board_mask(
         self, frame: np.ndarray, corners: np.ndarray, size: tuple[int, int]
     ) -> np.ndarray:
-        """Person mask warped into rectified-board coordinates."""
+        """Return the person mask in the coordinates of the rectified board."""
         from .track import warp_board
+
         self.last = self.frame_mask(frame)
         m = self.last.astype(np.uint8) * 255
         return warp_board(m, corners, size, interpolation=cv2.INTER_NEAREST) > 0

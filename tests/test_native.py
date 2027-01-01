@@ -1,8 +1,8 @@
-"""The C++ core and its Python twins must give the same answers."""
+"""The C++ core and its Python equivalents return the same results."""
 
+import cv2
 import numpy as np
 import pytest
-import cv2
 
 from calypso import twins
 from calypso.native import BACKEND
@@ -13,6 +13,7 @@ rng = np.random.default_rng(7)
 
 def test_backend_selected():
     import os
+
     if os.environ.get("CALYPSO_PURE_PYTHON", "") not in ("", "0"):
         pytest.skip("pure-Python mode requested")
     assert BACKEND == "c++"
@@ -94,7 +95,10 @@ def test_stable_update():
     cleaned = rng.integers(0, 256, (H, W, 3), dtype=np.uint8)
     small = rng.integers(0, 256, (h, w), dtype=np.uint8)
     ys, xs = np.linspace(0, H, gy + 1).astype(np.int32), np.linspace(0, W, gx + 1).astype(np.int32)
-    ys_s, xs_s = np.linspace(0, h, gy + 1).astype(np.int32), np.linspace(0, w, gx + 1).astype(np.int32)
+    ys_s, xs_s = (
+        np.linspace(0, h, gy + 1).astype(np.int32),
+        np.linspace(0, w, gx + 1).astype(np.int32),
+    )
     skip = (rng.random((gy, gx)) > 0.6).astype(np.uint8)
     objects = (rng.random((gy, gx)) > 0.7).astype(np.uint8)
     still = rng.integers(0, 10, (gy, gx)).astype(np.int32)
@@ -108,6 +112,13 @@ def test_stable_update():
 
 
 def test_bad_shapes_raise():
-    with pytest.raises(Exception):
-        cpp.compose(np.zeros((10, 10, 3), np.uint8), np.zeros((9, 10), np.uint8),
-                    np.zeros((10, 10), np.uint8), 0.0, 0.1, 1.0, 0)
+    with pytest.raises((TypeError, ValueError)):
+        cpp.compose(
+            np.zeros((10, 10, 3), np.uint8),
+            np.zeros((9, 10), np.uint8),
+            np.zeros((10, 10), np.uint8),
+            0.0,
+            0.1,
+            1.0,
+            0,
+        )

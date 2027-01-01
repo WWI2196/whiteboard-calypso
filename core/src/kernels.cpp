@@ -56,7 +56,8 @@ inline Point inward_normal(const Point& a, const Point& b, const Point& centre, 
 
 // Partition rows among worker threads. The Python caller releases the GIL
 // while the kernel runs so capture and viewer threads can continue.
-template <class F> void parallel_rows(int rows, F&& f, int min_rows_per_thread = 48) {
+template <class F>
+void parallel_rows(int rows, F&& f, int min_rows_per_thread = 48) {
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     const int n = static_cast<int>(std::min<unsigned>(
         std::min(hw, 8u), static_cast<unsigned>(std::max(1, rows / min_rows_per_thread))));

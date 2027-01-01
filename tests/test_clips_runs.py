@@ -1,4 +1,4 @@
-"""Test-run tooling: clips.toml round trip, the corner marker's logic, bench/runs.py."""
+"""Test clip tools: clips.toml, the marking tool and bench/runs.py."""
 
 import sys
 from pathlib import Path
@@ -15,8 +15,17 @@ Q = [[100.0, 50.0], [900.0, 80.0], [880.0, 600.0], [120.0, 640.0]]
 
 
 def test_toml_round_trip(tmp_path):
-    clips = [{"file": "a b.mp4", "angle": 30, "markers": True, "notes": 'glare "strong"',
-              "distance_m": 2.5, "truth_frames": [0], "truth": [Q]}]
+    clips = [
+        {
+            "file": "a b.mp4",
+            "angle": 30,
+            "markers": True,
+            "notes": 'glare "strong"',
+            "distance_m": 2.5,
+            "truth_frames": [0],
+            "truth": [Q],
+        }
+    ]
     p = tmp_path / "clips.toml"
     p.write_text(dump(clips))
     assert load(p) == clips
@@ -55,6 +64,7 @@ def test_marks_scale_undo_and_order():
 
 def test_runs_on_demo_clips(tmp_path):
     import runs
+
     results = runs.main(["--demo", "--out", str(tmp_path), "--table", str(tmp_path / "runs.md")])
     assert len(results) == 3
     by = {r["file"]: r for r in results}

@@ -1,4 +1,4 @@
-"""Colour should survive the default scan at both camera scales."""
+"""The scan look preserves colour at both camera scales."""
 
 import cv2
 import numpy as np
@@ -15,37 +15,45 @@ HUES = np.array([0, 14, 30, 60, 90, 110, 135, 157], np.uint8)
 def chart(size, opacity, width, noise=0.6):
     w, h = size
     paper = np.full((h, w, 3), [165, 192, 222], np.float32)
-    paper *= np.linspace(.83, 1, w)[None, :, None]
+    paper *= np.linspace(0.83, 1, w)[None, :, None]
     hsv = np.column_stack((HUES, np.full_like(HUES, 235), np.full_like(HUES, 250)))
     ink = cv2.cvtColor(hsv[None], cv2.COLOR_HSV2BGR)[0]
     sample = []
     for i, pigment in enumerate(ink):
         y = (i + 1) * h // 10
         sample.append(y)
-        paper[y:y + width, w // 6:2 * w // 3] *= 1 - opacity * (1 - pigment / 255.)
-    paper[9 * h // 10:9 * h // 10 + width, w // 6:2 * w // 3] *= .25
-    paper = cv2.GaussianBlur(paper, (0, 0), .65)
+        paper[y : y + width, w // 6 : 2 * w // 3] *= 1 - opacity * (1 - pigment / 255.0)
+    paper[9 * h // 10 : 9 * h // 10 + width, w // 6 : 2 * w // 3] *= 0.25
+    paper = cv2.GaussianBlur(paper, (0, 0), 0.65)
     paper += np.random.default_rng(42).normal(0, noise, paper.shape)
-    return np.uint8(paper + .5), np.array(sample) + width // 2
+    return np.uint8(paper + 0.5), np.array(sample) + width // 2
 
 
-@pytest.mark.parametrize("small,width,opacity", [
-    (True, 1, .12), (True, 2, .12), (True, 4, .8), (False, 1, .12), (False, 3, .12), (False, 9, .8),
-])
+@pytest.mark.parametrize(
+    "small,width,opacity",
+    [
+        (True, 1, 0.12),
+        (True, 2, 0.12),
+        (True, 4, 0.8),
+        (False, 1, 0.12),
+        (False, 3, 0.12),
+        (False, 9, 0.8),
+    ],
+)
 def test_marker_hues_survive_warm_light(small, width, opacity):
     size = (320, 210) if small else (960, 600)
     frame, rows = chart(size, opacity, width)
     scan = Cleaner("scan")
     out = scan.scan_small(frame, size) if small else scan(frame)
-    sample = np.uint8(np.median(out[rows, size[0] // 4:size[0] // 2], axis=1))
+    sample = np.uint8(np.median(out[rows, size[0] // 4 : size[0] // 2], axis=1))
     hue = cv2.cvtColor(sample[None], cv2.COLOR_BGR2HSV)[0, :, 0]
     error = np.abs(hue.astype(int) - HUES)
     assert np.all(np.ptp(sample, axis=1) >= 70), sample
     assert np.all(np.minimum(error, 180 - error) <= 7), hue
-    neutral = out[9 * size[1] // 10 + width // 2, size[0] // 4:size[0] // 2]
+    neutral = out[9 * size[1] // 10 + width // 2, size[0] // 4 : size[0] // 2]
     assert np.median(np.ptp(neutral, axis=1)) < 10
     assert np.median(neutral) < 60
-    assert (out[:, -size[0] // 5:].min(axis=2) < 210).mean() < .002
+    assert (out[:, -size[0] // 5 :].min(axis=2) < 210).mean() < 0.002
 
 
 def test_history_preserves_one_pixel_colour():
@@ -86,4 +94,4 @@ def test_distant_blank_board_does_not_acquire_coloured_speckles(noise):
     grain = np.random.default_rng(4).normal(0, noise, (210, 320, 3))
     frame = np.uint8(180 + grain)
     out = Cleaner("scan").scan_small(frame, (320, 210))
-    assert (out.min(axis=2) < 190).mean() < .001
+    assert (out.min(axis=2) < 190).mean() < 0.001

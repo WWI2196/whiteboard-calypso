@@ -1,4 +1,4 @@
-"""Hand-held paper: the board moves all the time, so the paper preset follows it at once."""
+"""The paper preset follows a handheld sheet that moves continuously."""
 
 import numpy as np
 
@@ -23,4 +23,3 @@ def test_paper_preset_follows_a_moving_sheet():
     r = _run("paper")
     assert r.corners is not None and corner_error(r.corners, END) < 6
     assert r.board_view is not None
-

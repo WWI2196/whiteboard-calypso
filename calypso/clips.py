@@ -1,29 +1,29 @@
-"""Test clips: their conditions and hand-marked true corners.
+"""Test clips: recording conditions and hand-marked board corners.
 
 `clips/clips.toml` lists every recorded clip:
 
     [[clip]]
     file = "angle30_near.mp4"       # relative to the TOML file
-    angle = 30                      # degrees off-axis (free-form conditions below)
+    angle = 30                      # degrees off-axis
     distance_m = 2
     lighting = "on"
     person = "walking"
     markers = true
     notes = ""
-    preset = "classroom"            # Calypso settings for this run (optional)
+    preset = "classroom"            # Calypso preset for this run (optional)
     board = "180x120"               # measured board (optional)
     calibration = "../camera.json"  # from `calypso calibrate`, relative to this file (optional)
     marker_cm = 6
     margin_cm = 2
     expect_fail = false
     segmenter = true                # person model, as in a live run (optional)
-    words = "9/10"                  # read by somebody who does not know the text (optional)
+    words = "9/10"                  # words read by a person who does not know the text (optional)
     result = "pass"                 # pass or fail, judged by a person (optional)
-    truth_frames = [0]              # frames where the corners were marked
+    truth_frames = [0]              # frames on which the corners were marked
     truth = [[[812.0, 220.5], [1490.0, 300.0], [1478.5, 860.0], [830.0, 940.0]]]
 
-A clip can be marked on several frames (before and after a camera bump); each frame
-uses the latest marking at or before it. `calypso mark` fills `truth_frames` and `truth`.
+A clip can be marked on several frames, for example before and after a camera move. Each frame uses
+the latest marking at or before it. `calypso mark` fills `truth_frames` and `truth`.
 """
 
 from __future__ import annotations
@@ -33,11 +33,9 @@ from pathlib import Path
 
 import numpy as np
 
-CORNER_KEYS = ("truth_frames", "truth")
-
 
 def load(path: str | Path) -> list[dict]:
-    """Read the list of test clips and check that each entry is complete."""
+    """Read the clip list and check that every entry is complete."""
     path = Path(path)
     if not path.exists():
         return []
@@ -55,7 +53,7 @@ def load(path: str | Path) -> list[dict]:
 
 
 def truth_at(clip: dict, frame: int) -> np.ndarray | None:
-    """True corners for a frame: the latest marking at or before it (None before any)."""
+    """Return the true corners for a frame, from the latest marking at or before it."""
     best = None
     for f, q in sorted(
         zip(clip.get("truth_frames", []), clip.get("truth", [])), key=lambda t: t[0]
@@ -66,7 +64,7 @@ def truth_at(clip: dict, frame: int) -> np.ndarray | None:
 
 
 def _value(v) -> str:
-    """Write one value the way TOML wants it."""
+    """Format one value as TOML."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, np.integer)):
@@ -81,7 +79,7 @@ def _value(v) -> str:
 
 
 def dump(clips: list[dict]) -> str:
-    """TOML text for a list of clip tables (flat values and nested lists only)."""
+    """Format a list of clip tables as TOML. Flat values and nested lists are supported."""
     out = ["# Calypso test clips: conditions and true corners. See calypso/clips.py.", ""]
     for c in clips:
         out.append("[[clip]]")
@@ -92,7 +90,7 @@ def dump(clips: list[dict]) -> str:
 
 
 def save_truth(path: str | Path, file: str, frame: int, corners) -> dict:
-    """Save corners for `file` at `frame`, adding the clip if new. Returns the entry."""
+    """Save marked corners for a clip and frame. A new clip is added. Return the entry."""
     path = Path(path)
     clips = load(path)
     clip = next((c for c in clips if c["file"] == file), None)

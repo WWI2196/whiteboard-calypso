@@ -1,4 +1,4 @@
-"""Far-mode extras: board-likeness ranking in busy rooms, multi-frame stacking."""
+"""Far mode: ranking of board candidates in furnished rooms and averaging of frames."""
 
 import cv2
 import numpy as np
@@ -14,24 +14,44 @@ from scenes import corner_error, ink_mask, render
 def quad(cx, cy, bw, ang=30.0, aspect=0.75):
     hw, hh = bw / 2 * np.cos(np.radians(ang)), bw * aspect / 2
     t = 0.12 * hh
-    return [[cx - hw, cy - hh + t], [cx + hw, cy - hh - t], [cx + hw, cy + hh + t], [cx - hw, cy + hh - t]]
+    return [
+        [cx - hw, cy - hh + t],
+        [cx + hw, cy - hh - t],
+        [cx + hw, cy + hh + t],
+        [cx - hw, cy + hh - t],
+    ]
 
 
-BUSY = [("door", (60, 250, 200, 700)), ("poster", (1450, 200, 300, 420)),
-        ("window", (1400, 680, 380, 250)), ("frame", (300, 80, 180, 140))]
+BUSY = [
+    ("door", (60, 250, 200, 700)),
+    ("poster", (1450, 200, 300, 420)),
+    ("window", (1400, 680, 380, 250)),
+    ("frame", (300, 80, 180, 140)),
+]
 
 
 @pytest.mark.parametrize("far,bw", [(False, 700), (False, 500), (True, 300), (True, 200)])
 @pytest.mark.parametrize("room", ["door", "window", "busy"])
 def test_board_wins_over_room_objects(far, bw, room):
-    clutter = {"door": [("door", (1500, 250, 220, 700))],
-               "window": [("window", (1400, 150, 420, 330))], "busy": BUSY}[room]
+    clutter = {
+        "door": [("door", (1500, 250, 220, 700))],
+        "window": [("window", (1400, 150, 420, 330))],
+        "busy": BUSY,
+    }[room]
     for k in range(3):
         r = np.random.default_rng(k)
-        sc = render(quad(r.uniform(750, 1100), r.uniform(450, 600), bw), markers=False,
-                    clutter=clutter, seed=k, wall=int(r.choice([90, 140])))
+        sc = render(
+            quad(r.uniform(750, 1100), r.uniform(450, 600), bw),
+            markers=False,
+            clutter=clutter,
+            seed=k,
+            wall=int(r.choice([90, 140])),
+        )
         d = BoardFinder("edges", far=far).find(sc.frame)
-        assert d is not None and corner_error(d.corners, sc.corners) < max(15, 0.02 * bw + 2), (room, k)
+        assert d is not None and corner_error(d.corners, sc.corners) < max(15, 0.02 * bw + 2), (
+            room,
+            k,
+        )
 
 
 def test_likeness_orders_board_door_poster_window():
@@ -67,9 +87,11 @@ def test_stack_cuts_noise_and_restarts_when_the_board_moves():
 
 
 def _scores(clean_board, truth):
-    """(recall, precision allowing 2 px, F1 of those). The cleaner thickens far strokes a
-    little (blur halo), so precision is judged with a 2 px tolerance: speckle and broken
-    strokes are what make a board unreadable, not a slightly bolder line."""
+    """Return recall, precision and F1 of the cleaned ink with a tolerance of 2 px.
+
+    The cleaner widens distant strokes slightly. The tolerance makes the test sensitive to specks
+    and broken strokes, which reduce legibility, and not to a small change in width.
+    """
     ink = cv2.cvtColor(clean_board, cv2.COLOR_BGR2GRAY) < 160
     near = cv2.dilate(truth.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
     p = (ink & near).sum() / max(1, ink.sum())
@@ -79,8 +101,10 @@ def _scores(clean_board, truth):
 
 @pytest.mark.parametrize("noise", [25, 35])
 def test_stacking_keeps_strokes_on_a_far_dim_board(noise):
-    """Board 320 px wide in a dim, noisy 1080p frame: clean one frame vs the mean of 8.
-    One frame loses most strokes (the noise-based threshold must be high); 8 keep them."""
+    """The mean of eight frames preserves strokes that a single noisy frame loses.
+
+    The board is 320 px wide in a dim 1080p frame.
+    """
     q = quad(900, 520, 320)
     size = (800, 600)
     truth = cv2.resize(ink_mask().astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
@@ -100,6 +124,7 @@ def test_stacking_keeps_strokes_on_a_far_dim_board(noise):
 def test_far_preset_turns_stacking_on():
     from calypso.pipeline import Pipeline
     from calypso.settings import load
+
     assert Pipeline(load("far")).stack.n == 4
     p = Pipeline(load("classroom"))
     assert p.stack.n == 1

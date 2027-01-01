@@ -1,31 +1,38 @@
-"""Calypso command line.
+"""Command line interface of Calypso.
 
     calypso                         live view from camera 0
-    calypso run --source 1          another camera (or a video file, an image, a stream URL)
+    calypso run --source 1          another camera, a video file, an image or a stream address
     calypso run --board 120x90 --marker 6 --margin 2
-                                    measured board with corner markers: exact shape, works
-                                    with only 2 markers visible
+                                    measured board with corner markers: exact proportions, and
+                                    two visible markers are enough
     calypso run --preset far        camera at the back of the room
-    calypso run --serve             also serve the board to phones and the headset
-                                    (add --cert/--key for VR over Wi-Fi)
+    calypso run --serve             web viewer for other devices and the headset
+                                    (add --cert and --key for VR over Wi-Fi)
     calypso run --source clip.mp4 --headless --log run.csv
-                                    process a recorded clip without windows, log every frame
+                                    process a clip without windows and log every frame
     calypso export --source clip.mp4 --pdf lecture.pdf
-                                    a PDF of the lecture: one page per saved board state
-                                    (pre-erase snapshots, periodic states, the final board)
+                                    lecture PDF with one page per saved board state
     calypso record --out clips/01.mp4 --seconds 40
-                                    record a test clip from the camera (shows a preview)
-    calypso mark clip.mp4           click the 4 true corners of a test clip (ground truth
-                                    for bench/runs.py, saved in clips/clips.toml)
-    calypso markers                 print-ready A4 sheet with the 4 corner markers
-    calypso models                  download the optional person-segmentation model
-    calypso info                    versions and whether the C++ core is in use
+                                    record a test clip with a preview
+    calypso mark clip.mp4           mark the four true corners of a test clip for bench/runs.py
+    calypso markers                 printable A4 sheet with the four corner markers
+    calypso calibrate               measure the lens with the printed ChArUco sheet
+    calypso calibration-demo        practise the calibration without a camera
+    calypso models                  download the optional person segmentation model
+    calypso info                    show the versions and the active backend
 
-Live keys: q quit | space pause | r reset | l camera settings | h details | d reading strip
-           b compare | m detector (auto/aruco/edges) | f far mode | c cleaning style
-           p person removal | g see-through person | k save board | s save camera and board
-           v start or stop a video of the camera and the clean board, side by side
-           [ ] back / forward through saved boards | e export them as a PDF
+Keys in the camera window:
+
+    q, Esc   quit                            space    pause
+    r        find the board again            a        automatic corners after a manual change
+    m        detector: auto, aruco, edges    f        far mode
+    c        cleaning style                  p        person removal
+    g        translucent person              b        compare with the camera picture
+    d        reading strip                   , .      previous or next line in the strip
+    - +      zoom of the reading strip       h        details panel
+    l        lens calibration                v        start or stop a video recording
+    k        save the clean board            s        save the camera picture and the board
+    [ ]      earlier or later saved board    e        export the saved boards as a PDF
 """
 
 from __future__ import annotations
@@ -40,19 +47,28 @@ from pathlib import Path
 import cv2
 
 from . import __version__
-from .overlay import fit, frame_board
 from .native import BACKEND, BACKEND_INFO
+from .overlay import fit, frame_board
 
 CLEAN_ORDER = [
-    "natural", "scan", "colour", "faint", "dark",
-    "mono", "divide", "blackhat", "adaptive", "raw"
+    "natural",
+    "scan",
+    "colour",
+    "faint",
+    "dark",
+    "mono",
+    "divide",
+    "blackhat",
+    "adaptive",
+    "raw",
 ]
 METHOD_ORDER = ["auto", "aruco", "edges"]
 
 
 def _settings_from_args(a):
-    """The preset and the settings file first, then what was typed on the command line."""
+    """Combine the preset, the settings file and the command line arguments."""
     from .settings import load
+
     s = load(a.preset, a.config)
     if a.source is not None:
         s.camera.source = a.source
@@ -96,8 +112,9 @@ def _settings_from_args(a):
 
 
 def start_server(s, history=None):
-    """Start the web viewer and print its address. Returns the server."""
+    """Start the web viewer, print its address and return the server."""
     from .serve import BoardServer
+
     v = s.serve
     srv = BoardServer(v.host, v.port, v.quality, v.certfile, v.keyfile, history=history).start()
     if v.host in ("127.0.0.1", "localhost"):
@@ -114,8 +131,11 @@ def start_server(s, history=None):
 
 
 def cmd_run(a) -> int:
-    """The live program: open the camera, then for ever take the newest picture, run the pipeline on
-    it, show the result and send it to the viewer."""
+    """Run Calypso on a camera or a clip.
+
+    Each iteration reads the latest frame, runs the pipeline, updates the windows and publishes the
+    board to the web viewer.
+    """
     from .capture import open_source
     from .overlay import (
         RECORD_AT,
@@ -144,8 +164,9 @@ def cmd_run(a) -> int:
     if src.is_live:
         # Reduce the thread switch interval to avoid starving camera capture.
         # On a busy Windows PC the default interval reduced capture from 30 to 16 fps.
-        sys.setswitchinterval(.0002)
+        sys.setswitchinterval(0.0002)
     from .person import available
+
     auto = a.segmenter is None and not a.config and src.is_live and s.occlusion.enabled
     if auto:
         s.occlusion.segmenter = available()
@@ -159,7 +180,7 @@ def cmd_run(a) -> int:
         print(f"Using motion detection only. {exc}", file=sys.stderr)
         s.occlusion.segmenter = False
         pipe = Pipeline(s)
-    saved_until = 0.
+    saved_until = 0.0
     notice = ""
     meter = DeviceMeter()
     try:
@@ -167,8 +188,11 @@ def cmd_run(a) -> int:
     except OSError as exc:
         src.release()
         pipe.close()
-        print(f"Cannot start the viewer on port {s.serve.port}: {exc.strerror}. "
-              "Stop the other Calypso, or choose another port with --port.", file=sys.stderr)
+        print(
+            f"Cannot start the viewer on port {s.serve.port}: {exc.strerror}. "
+            "Stop the other Calypso, or choose another port with --port.",
+            file=sys.stderr,
+        )
         return 2
     rewind = None  # History index while rewound, or None for live view
     source_label = "network stream" if "://" in s.camera.source else s.camera.source
@@ -178,23 +202,49 @@ def cmd_run(a) -> int:
     if a.log:
         fh = open(a.log, "w", newline="")
         log = csv.writer(fh)
-        log.writerow(["frame", "status", "method", "markers", "camera", "x0", "y0", "x1", "y1", "x2", "y2",
-                      "x3", "y3", "angle_deg", "distance_cm", "detect_ms", "clean_ms", "total_ms", "warnings"])
+        log.writerow(
+            [
+                "frame",
+                "status",
+                "method",
+                "markers",
+                "camera",
+                "x0",
+                "y0",
+                "x1",
+                "y1",
+                "x2",
+                "y2",
+                "x3",
+                "y3",
+                "angle_deg",
+                "distance_cm",
+                "detect_ms",
+                "clean_ms",
+                "total_ms",
+                "warnings",
+            ]
+        )
     paused, frame, last_id, fps, t_last, n = False, None, None, 0.0, time.perf_counter(), 0
     r = recorder = None
     failed = 0  # Consecutive camera frames that failed processing
     t_mirror = 0.0
     details = compare = reading = False
     line = {"centre": None, "size": (1, 1)}
-    line_zoom = 1.
+    line_zoom = 1.0
     last_size = None
     box, editor = ScanBox(), CornerEditor()
-    ui = {"scale": 1.0, "mouse": None, "redo": False, "quad": None}  # Displayed quad in camera coordinates
+    ui = {
+        "scale": 1.0,
+        "mouse": None,
+        "redo": False,
+        "quad": None,
+    }  # Displayed quad in camera coordinates
     aspect = pipe.model.width / pipe.model.height if pipe.model else 4 / 3
     t_draw = time.perf_counter()
 
     def stop_recording() -> str:
-        """Finish the video and say where it is."""
+        """Finish the video and return a message with its location."""
         path = recorder.stop()
         print(
             f"saved {path}" if path else f"Recording failed. {recorder.error or 'No picture came.'}"
@@ -202,7 +252,7 @@ def cmd_run(a) -> int:
         return f"Video saved in the {path.parent.name} folder" if path else "Recording failed"
 
     def on_mouse(ev, x, y, flags, _):
-        """Mouse in the camera window: buttons, and dragging a corner of the board."""
+        """Handle the toolbar buttons and corner adjustment in the camera window."""
         # Convert mouse coordinates to frame coordinates. Allow dragging corners of both
         # an active outline and the initial guide.
         if ui.get("setup"):
@@ -227,7 +277,7 @@ def cmd_run(a) -> int:
             editor.release()
 
     def on_board(ev, x, y, flags, _):
-        """Mouse in the board window: choose the line to read."""
+        """Select the line to enlarge in the board window."""
         width, height = line["size"]
         if reading and (
             ev == cv2.EVENT_LBUTTONDOWN
@@ -253,9 +303,14 @@ def cmd_run(a) -> int:
                 try:
                     new = open_source(str(srv.wanted_camera), s.camera.width, s.camera.height)
                     src.release()
-                    src, last_id = new, None  # Changing the input identity resets the pipeline below
+                    src, last_id = (
+                        new,
+                        None,
+                    )  # Changing the input identity resets the pipeline below
                     print(f"Camera {src.spec} chosen in the viewer")
-                except SystemExit as exc:  # Keep the previous camera if the replacement delivers no frame
+                except (
+                    SystemExit
+                ) as exc:  # Keep the previous camera if the replacement delivers no frame
                     print(exc, file=sys.stderr)
                 srv.camera_chosen(src.spec)
             if not paused or frame is None:
@@ -283,8 +338,13 @@ def cmd_run(a) -> int:
                     frame.shape[:2] != last_size or current_connection != connection
                 ):
                     from .guided import restore_profile
-                    notice = restore_profile(pipe, current_connection[1] if current_connection else None,
-                                             frame.shape[1::-1], initial=last_size is None)
+
+                    notice = restore_profile(
+                        pipe,
+                        current_connection[1] if current_connection else None,
+                        frame.shape[1::-1],
+                        initial=last_size is None,
+                    )
                     connection = ui["connection"] = current_connection
                     if notice:
                         print(notice)
@@ -312,52 +372,95 @@ def cmd_run(a) -> int:
                     meter.update(fid, r.timings)
                 if srv is not None and r.board_view is not None:
                     status = "holding" if r.camera == "black" else r.status
-                    srv.publish(r.board_view, t_read, camera=frame if r.frame is None else r.frame,
-                                corners=r.corners, status=status, device=meter.summary(),
-                                quality=r.quality.public() if r.quality else None,
-                                proc_ms=r.timings.get("total", 0.0), angle=r.pose.angle_deg if r.pose else None)
+                    srv.publish(
+                        r.board_view,
+                        t_read,
+                        camera=frame if r.frame is None else r.frame,
+                        corners=r.corners,
+                        status=status,
+                        device=meter.summary(),
+                        quality=r.quality.public() if r.quality else None,
+                        proc_ms=r.timings.get("total", 0.0),
+                        angle=r.pose.angle_deg if r.pose else None,
+                    )
                 n += 1
                 now = time.perf_counter()
-                fps = 0.9 * fps + 0.1 / max(now - t_last, 1e-6) if fps else 1.0 / max(now - t_last, 1e-6)
+                fps = (
+                    0.9 * fps + 0.1 / max(now - t_last, 1e-6)
+                    if fps
+                    else 1.0 / max(now - t_last, 1e-6)
+                )
                 t_last = now
                 if log:
                     c = r.corners.ravel().tolist() if r.corners is not None else [""] * 8
                     pz = r.pose
-                    log.writerow([n, r.status, r.method, r.detection.markers if r.detection else 0, r.camera, *c,
-                                  f"{pz.angle_deg:.1f}" if pz else "",
-                                  f"{pz.distance_cm:.0f}" if pz and pz.distance_cm else "",
-                                  f"{r.timings.get('detect', 0):.2f}", f"{r.timings.get('clean', 0):.2f}",
-                                  f"{r.timings.get('total', 0):.2f}", "; ".join(r.warnings)])
+                    log.writerow(
+                        [
+                            n,
+                            r.status,
+                            r.method,
+                            r.detection.markers if r.detection else 0,
+                            r.camera,
+                            *c,
+                            f"{pz.angle_deg:.1f}" if pz else "",
+                            f"{pz.distance_cm:.0f}" if pz and pz.distance_cm else "",
+                            f"{r.timings.get('detect', 0):.2f}",
+                            f"{r.timings.get('clean', 0):.2f}",
+                            f"{r.timings.get('total', 0):.2f}",
+                            "; ".join(r.warnings),
+                        ]
+                    )
                 if a.headless:
                     if a.max_frames and n >= a.max_frames:
                         break
                     continue
             if a.headless:
                 continue
-            if paused and ui["redo"] and frame is not None:  # Reprocess the paused frame after a manual corner edit
+            if (
+                paused and ui["redo"] and frame is not None
+            ):  # Reprocess the paused frame after a manual corner edit
                 r = pipe.process(frame)
                 if r.notice:
                     notice, saved_until = r.notice, time.perf_counter() + 5
                     print(notice)
             ui["redo"] = False
-            extra = {"live": src.is_live, "paused": paused, "details": details,
-                     "backend": BACKEND, "method": pipe.finder.method, "far": pipe.finder.far,
-                     "clean": pipe.cleaner.preset, "person": s.occlusion.enabled,
-                     "ghost": s.occlusion.ghost, "fps": fps, "meter": meter, "model": pipe.segmenter is not None,
-                     "recording": recorder.seconds if recorder else None}
+            extra = {
+                "live": src.is_live,
+                "paused": paused,
+                "details": details,
+                "backend": BACKEND,
+                "method": pipe.finder.method,
+                "far": pipe.finder.far,
+                "clean": pipe.cleaner.preset,
+                "person": s.occlusion.enabled,
+                "ghost": s.occlusion.ghost,
+                "fps": fps,
+                "meter": meter,
+                "model": pipe.segmenter is not None,
+                "recording": recorder.seconds if recorder else None,
+            }
             shown = r.frame if r.frame is not None else frame
             if recorder is not None and not paused:
                 recorder.add(shown, r.corners, r.board_view)
             t_now = time.perf_counter()
-            quad = box.update(r.corners, (shown.shape[1], shown.shape[0]), t_now - t_draw, aspect,
-                              snap=editor.active is not None or r.status in ("manual", "relocked"))
+            quad = box.update(
+                r.corners,
+                (shown.shape[1], shown.shape[0]),
+                t_now - t_draw,
+                aspect,
+                snap=editor.active is not None or r.status in ("manual", "relocked"),
+            )
             t_draw, ui["quad"] = t_now, quad
             cam = draw_camera(shown, r, extra, box=quad, active=editor.active)
             ui["scale"] = min(
                 1.0, 960 / cam.shape[1], 720 / cam.shape[0]
             )  # Match the scale used when fitting the camera preview
             cam = fit(cam)
-            big = magnifier(shown, *ui["mouse"]) if editor.active is not None and ui["mouse"] else None
+            big = (
+                magnifier(shown, *ui["mouse"])
+                if editor.active is not None and ui["mouse"]
+                else None
+            )
             if big is not None:
                 cam[-10 - big.shape[0] : -10, -10 - big.shape[1] : -10] = big
             cv2.imshow("Calypso - camera", cam)
@@ -410,6 +513,7 @@ def cmd_run(a) -> int:
             pending_key = 255
             if src.is_live and (ui.pop("open", False) or key == ord("l")):
                 from .guided import run_setup
+
                 notice = run_setup(src, frame, pipe, ui)
                 saved_until = time.perf_counter() + 5
                 box, editor = ScanBox(), CornerEditor()
@@ -417,7 +521,12 @@ def cmd_run(a) -> int:
                 continue
             if key in (ord("q"), 27):
                 break
-            elif src.is_live and (ui.pop("record", False) or key == ord("v")) or recorder is not None and recorder.error:
+            elif (
+                src.is_live
+                and (ui.pop("record", False) or key == ord("v"))
+                or recorder is not None
+                and recorder.error
+            ):
                 if recorder is None:
                     recorder, notice = Recorder(videos_folder()), "Recording"
                 else:
@@ -428,11 +537,11 @@ def cmd_run(a) -> int:
             elif key == ord("d"):
                 reading = not reading
                 line["centre"] = None
-                line_zoom = 1.
+                line_zoom = 1.0
             elif reading and key in (ord(","), ord(".")):
                 line["centre"] = step_line(framed, line["centre"], 1 if key == ord(".") else -1)
             elif reading and key in (ord("-"), ord("+"), ord("=")):
-                line_zoom = min(4., max(.5, line_zoom * (.8 if key == ord("-") else 1.25)))
+                line_zoom = min(4.0, max(0.5, line_zoom * (0.8 if key == ord("-") else 1.25)))
             elif key == ord("h"):
                 details = not details
             elif key == ord("b"):
@@ -463,7 +572,12 @@ def cmd_run(a) -> int:
                 rewind = None if rewind + 1 >= len(pipe.history.items) else rewind + 1
             elif key == ord("e") and pipe.history is not None:
                 out_dir.mkdir(parents=True, exist_ok=True)
-                print("saved", _export_pdf(pipe, r, out_dir / f"lecture-{time.strftime('%Y%m%d-%H%M%S')}.pdf")[0])
+                print(
+                    "saved",
+                    _export_pdf(pipe, r, out_dir / f"lecture-{time.strftime('%Y%m%d-%H%M%S')}.pdf")[
+                        0
+                    ],
+                )
             elif key == ord("k") and r.board_view is not None:
                 # Export only the clean board, excluding comparisons, overlays and controls.
                 scan = pipe.stable.board if s.occlusion.enabled else r.board_clean
@@ -520,19 +634,21 @@ def cmd_run(a) -> int:
 
 
 def _export_pdf(pipe, r, path: Path) -> tuple[Path, int]:
-    """Write the board history as a PDF, ending with the current board. Returns (path, pages)."""
+    """Write the board history and the current board as a PDF. Return (path, pages)."""
     board = pipe.stable.board if pipe.stable.board is not None else (r.board_view if r else None)
     path.write_bytes(pipe.history.pdf_bytes(final=board))
     return path, len(pipe.history.items) + int(board is not None)
 
 
 def cmd_markers(a) -> int:
-    """Make the sheet with the four ArUco markers."""
+    """Write the sheet with the four ArUco markers."""
     from .detect import make_marker_sheet
+
     page = make_marker_sheet(a.mm, a.dpi)
     cv2.imwrite(a.out, page)
     print(
-        f"wrote {a.out}: A4 at {a.dpi} dpi, four {a.mm:g} mm markers (IDs 0-3). Print at 100% scale."
+        f"wrote {a.out}: A4 at {a.dpi} dpi, four {a.mm:g} mm markers (IDs 0-3). "
+        "Print at 100% scale."
     )
     print(
         f"Then run with: calypso run --board <W>x<H> --marker {a.mm / 10:g} --margin <cm from edge>"
@@ -541,17 +657,20 @@ def cmd_markers(a) -> int:
 
 
 def cmd_calibrate(a) -> int:
-    """Collect views of the printed sheet, then work out the lens."""
+    """Collect views of the printed sheet and compute the lens calibration."""
     from .calibrate import Collector, make_charuco_sheet
+
     if a.sheet:
         cv2.imwrite(a.sheet, make_charuco_sheet())
         print(f"wrote {a.sheet}: print at 100% on A4, stick it on something flat")
         return 0
     from .capture import open_source
+
     src = open_source(a.source, a.width, a.height, realtime=False)
     col = Collector()
     print(
-        f"Show the sheet from different angles and distances, filling corners too. Need {a.views} views."
+        "Show the sheet from different angles and distances, filling corners too. "
+        f"Need {a.views} views."
     )
     last = None
     try:
@@ -572,8 +691,15 @@ def cmd_calibrate(a) -> int:
                 corners, ids = col.detect(frame)
                 if ids is not None:
                     cv2.aruco.drawDetectedCornersCharuco(vis, corners, ids, (0, 255, 0))
-                cv2.putText(vis, f"views {len(col.obj)}/{a.views}  (q: stop)", (20, 40),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 255, 255) if not kept else (0, 255, 0), 2)
+                cv2.putText(
+                    vis,
+                    f"views {len(col.obj)}/{a.views}  (q: stop)",
+                    (20, 40),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    1.0,
+                    (0, 255, 255) if not kept else (0, 255, 0),
+                    2,
+                )
                 cv2.imshow("Calypso calibrate", fit(vis))
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     break
@@ -588,7 +714,8 @@ def cmd_calibrate(a) -> int:
     cal.save(a.out)
     k1 = cal.dist.ravel()[0]
     print(
-        f"wrote {a.out}: focal {cal.K[0, 0]:.0f} px, lens k1 {k1:+.3f}, reprojection error {cal.rms:.2f} px "
+        f"wrote {a.out}: focal {cal.K[0, 0]:.0f} px, lens k1 {k1:+.3f}, "
+        f"reprojection error {cal.rms:.2f} px "
         f"over {cal.views} views"
     )
     if cal.rms > 1.0:
@@ -598,8 +725,9 @@ def cmd_calibrate(a) -> int:
 
 
 def cmd_record(a) -> int:
-    """Record a test clip at the camera's resolution, with a live preview."""
+    """Record a test clip at the resolution of the camera with a live preview."""
     from .capture import open_source
+
     src = open_source(a.source, a.width, a.height)
     f, last = src.read()
     while f is None:
@@ -632,14 +760,16 @@ def cmd_record(a) -> int:
 
 
 def cmd_mark(a) -> int:
-    """Click the true corners of a test clip."""
+    """Mark the true corners of a test clip."""
     from .mark import run
+
     return run(a.video, a.toml, a.frame)
 
 
 def cmd_models(a) -> int:
-    """Download the person model once."""
+    """Download the person segmentation model."""
     from .person import download_model
+
     print("saved", download_model())
     return 0
 
@@ -647,17 +777,20 @@ def cmd_models(a) -> int:
 def cmd_demo(a):
     """Practise the calibration without a camera."""
     from .guided import run_demo
+
     return run_demo()
 
 
 def cmd_info(a) -> int:
-    """Show the versions, and if the C++ core is used."""
+    """Show the versions and the active backend."""
     import numpy
+
     print(f"Calypso {__version__}")
     print(f"core backend: {BACKEND} ({BACKEND_INFO})")
     print(f"OpenCV {cv2.__version__}, NumPy {numpy.__version__}, Python {sys.version.split()[0]}")
     try:
         import mediapipe
+
         print(f"MediaPipe {mediapipe.__version__} (person segmentation available)")
     except ImportError:
         print("MediaPipe not installed (optional: uv run poe install-person)")
@@ -665,7 +798,7 @@ def cmd_info(a) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Read the command line and start the right command."""
+    """Parse the command line and run the selected command."""
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0].startswith("-"):
         argv = ["run", *argv]
@@ -680,7 +813,7 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="live view (default)")
     r.add_argument(
         "--source",
-        help="camera index (0, 1) or name (realsense, macbook), video file, image or stream URL"
+        help="camera index (0, 1) or name (realsense, macbook), video file, image or stream URL",
     )
     r.add_argument("--width", type=int, help="requested camera width in pixels")
     r.add_argument("--height", type=int, help="requested camera height in pixels")
@@ -696,17 +829,26 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--clean", choices=CLEAN_ORDER)
     r.add_argument("--no-person", action="store_true", help="turn off person removal")
     r.add_argument("--no-ghost", action="store_true", help="hide the translucent presenter")
-    r.add_argument("--segmenter", action=argparse.BooleanOptionalAction, default=None,
-                   help="use local MediaPipe segmentation (automatic on live sources without a config)")
+    r.add_argument(
+        "--segmenter",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="use local MediaPipe segmentation (automatic on live sources without a config)",
+    )
     r.add_argument("--size", type=int, help="board image long side in px (default 1600)")
     r.add_argument("--serve", action="store_true", help="web viewer for phones and the headset")
     r.add_argument("--port", type=int, help="viewer port (default 8000)")
     r.add_argument("--host", help="viewer address to listen on (default 0.0.0.0)")
     r.add_argument("--cert", help="HTTPS certificate (PEM), needed for VR over Wi-Fi")
     r.add_argument("--key", help="HTTPS private key (PEM)")
-    r.add_argument("--no-auto-calibrate", action="store_true",
-                   help="do not measure the lens from the board while it moves")
-    r.add_argument("--calibration", help="camera JSON from `calypso calibrate` (undistort, exact K)")
+    r.add_argument(
+        "--no-auto-calibrate",
+        action="store_true",
+        help="do not measure the lens from the board while it moves",
+    )
+    r.add_argument(
+        "--calibration", help="camera JSON from `calypso calibrate` (undistort, exact K)"
+    )
     r.add_argument("--headless", action="store_true", help="no windows (for recorded clips)")
     r.add_argument("--log", help="write a per-frame CSV log")
     r.add_argument("--mirror", help="save both windows as shown to this folder once a second")

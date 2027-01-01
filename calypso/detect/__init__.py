@@ -1,9 +1,8 @@
-"""Finding the board: markers when they are visible, edges when they are not.
+"""Board detection with printed markers or board edges.
 
-`BoardFinder(method="auto")` tries the ArUco markers first (most reliable) and falls back
-to the marker-free edge finder, frame by frame, reporting which one it used. In far mode it
-also searches for much smaller boards and markers, and looks closely (cropped, enlarged)
-around where the board was last seen.
+`BoardFinder(method="auto")` searches for ArUco markers first, which is the most reliable method,
+and uses the edges otherwise. The result states which method was used. Far mode also accepts much
+smaller boards and markers, and searches an enlarged crop around the last known position.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ WEAK_RANK = 0.55
 
 @dataclass
 class Detection:
-    """One answer of the search: where the board is, and how sure we are."""
+    """Result of one search: the corners and the confidence measures."""
 
     corners: np.ndarray  # Float32 (4, 2), TL, TR, BR, BL in frame pixels
     method: str  # "aruco" or "edges"
@@ -55,7 +54,7 @@ class Detection:
 
 
 def _roi_around(corners: np.ndarray, shape, grow: float = 0.3) -> tuple[int, int, int, int]:
-    """The part of the picture around the last known board, a little larger on every side."""
+    """Return the image region around the last known board, enlarged on every side."""
     h, w = shape[:2]
     x0, y0 = corners.min(axis=0)
     x1, y1 = corners.max(axis=0)
@@ -64,12 +63,19 @@ def _roi_around(corners: np.ndarray, shape, grow: float = 0.3) -> tuple[int, int
 
 
 class BoardFinder:
-    """Looks for the board in one picture. Markers first if they are allowed, edges otherwise."""
+    """Search for the board in one frame, with markers, edges or both."""
 
-    def __init__(self, method: str = "auto", model: BoardModel | None = None,
-                 far: bool = False, min_area_frac: float = 0.03, work_width: int = 640,
-                 edge_step: float = 12.0, min_markers: int = 2):
-        """method: auto, aruco or edges. model: the measured size of the board, if we know it."""
+    def __init__(
+        self,
+        method: str = "auto",
+        model: BoardModel | None = None,
+        far: bool = False,
+        min_area_frac: float = 0.03,
+        work_width: int = 640,
+        edge_step: float = 12.0,
+        min_markers: int = 2,
+    ):
+        """Create a finder. `method` is auto, aruco or edges. `model` is the measured board."""
         if method not in METHODS:
             raise ValueError(f"method must be one of {METHODS}")
         self.method = method
@@ -84,7 +90,7 @@ class BoardFinder:
         self.unsure = False  # Search the full frame until the current board lock is confirmed
 
     def set_far(self, far: bool) -> None:
-        """Far mode: the camera is at the back of the room, so also accept a very small board."""
+        """Enable or disable far mode, which accepts very small boards."""
         self.far = far
         self.markers = MarkerFinder(far=far)
         # Accept boards down to 0.5% of the frame and search at higher resolution.
@@ -92,13 +98,18 @@ class BoardFinder:
         self.work_width = max(self._work_width, 1280) if far else self._work_width
 
     def find(self, frame: np.ndarray, prior: np.ndarray | None = None) -> Detection | None:
-        """Find the board in this picture. Returns None if there is none.
+        """Return the detected board, or None.
 
-        prior: where the board was before, so the search can look there first."""
+        `prior` is the previous outline, which is searched first.
+        """
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if self.method in ("auto", "aruco"):
             # After 30 frames without a marker detection, check one frame in ten.
-            if self.method == "aruco" or self._no_marker_frames < 30 or self._no_marker_frames % 10 == 0:
+            if (
+                self.method == "aruco"
+                or self._no_marker_frames < 30
+                or self._no_marker_frames % 10 == 0
+            ):
                 det = self._find_markers(gray, prior)
                 if det is not None:
                     self._no_marker_frames = 0
@@ -109,8 +120,7 @@ class BoardFinder:
         return self._find_edges(frame, prior)
 
     def _find_markers(self, gray, prior) -> Detection | None:
-        """Search with the printed ArUco markers in the corners of the board."""
-        need = 4 if self.model is None else self.min_markers
+        """Search for the board with its printed ArUco markers."""
         found = self.markers.detect(gray)
         if len(found) < 4 and self.far and prior is not None:
             # Upscale the previous board region to recover markers missed at full resolution.
@@ -126,17 +136,22 @@ class BoardFinder:
         )
 
     def _find_edges(self, frame, prior) -> Detection | None:
-        """Search without markers, by the edges of the board (edges.py).
+        """Search for the board by its edges.
 
-        If the first search finds nothing good, a second one also allows a board that is darker than
-        the wall or that runs out of the picture."""
+        When the first search has no good result, a second search also accepts a board that is
+        darker than its background or extends beyond the frame.
+        """
         if self.far and prior is not None:
             x0, y0, x1, y1 = _roi_around(prior, frame.shape)
             crop = frame[y0:y1, x0:x1]
             if crop.shape[0] > 32 and crop.shape[1] > 32:
-                q, s = find_board_edges(crop, min_area_frac=0.15,
-                                        work_width=min(crop.shape[1], 960), step=self.edge_step,
-                                        aspect=self._aspect)
+                q, s = find_board_edges(
+                    crop,
+                    min_area_frac=0.15,
+                    work_width=min(crop.shape[1], 960),
+                    step=self.edge_step,
+                    aspect=self._aspect,
+                )
                 if q is not None:
                     return Detection(q + np.float32([x0, y0]), "edges", score=s)
         args = (self.min_area_frac, self.work_width, self.edge_step)

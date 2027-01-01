@@ -1,4 +1,4 @@
-"""A small start menu, opened by Start-Calypso.cmd on Windows."""
+"""Start menu opened by Start-Calypso.cmd on Windows."""
 
 import sys
 
@@ -7,12 +7,15 @@ from .person import download_model
 
 
 def main(args):
-    """A small menu for people who do not use the command line."""
+    """Show the start menu and run the selected command."""
     if args:
         return run(args)
     print("Calypso   /   Whiteboard\n")
     print(
-        "1   Live camera\n2   Calibration demo without a camera\n3   Local VR viewer\n4   Check installation"
+        "1   Live camera\n"
+        "2   Calibration demo without a camera\n"
+        "3   Local VR viewer\n"
+        "4   Check installation"
     )
     mode = input("\nChoose 1-4 [1] ").strip() or "1"
     if mode == "2":
@@ -28,6 +31,7 @@ def main(args):
     except OSError as exc:
         print(f"No person model ({exc}). New writing will appear later.")
     import cv2
+
     try:
         for camera in cv2.videoio_registry.enumerateDevices(cv2.CAP_MSMF):
             print(f"{camera.cam_idx}   {camera.cam_name}")

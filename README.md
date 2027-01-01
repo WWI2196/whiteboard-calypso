@@ -159,8 +159,8 @@ the C++ backend in one marker-free scene with a walking presenter.
   or too few camera pixels can prevent recovery.
 - Lens calibration improves the viewing angle estimate.
 
-See the [user guide](docs/GUIDE.md) for calibration, marker placement, presets,
-Docker and troubleshooting.
+See the [user guide](docs/GUIDE.md) for calibration, marker placement, presets
+and troubleshooting.
 
 ## Credits
 

@@ -1,8 +1,7 @@
-"""Record what Calypso shows: the camera on the left, the clean board on the right, in one video.
+"""Recording of the camera view and the clean board, side by side in one video.
 
-A thread of its own puts the two together and writes them, so the live picture does not wait
-for the disk. The file runs at a steady rate by the clock: a slow moment repeats a picture
-instead of making the video play too fast.
+A separate thread composes and writes the video so that the live view does not wait for the disk.
+The video follows the clock: a slow moment repeats a picture, and playback keeps the correct speed.
 """
 
 from __future__ import annotations
@@ -20,12 +19,15 @@ PANEL = (1280, 720)
 
 
 def videos_folder() -> Path:
-    """The user's own Videos folder. On Windows it may have been moved, to OneDrive for example."""
+    """Return the user's video folder, including a folder that Windows has relocated."""
     if sys.platform == "win32":
         import winreg
+
         try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as key:
                 return Path(os.path.expandvars(winreg.QueryValueEx(key, "My Video")[0]))
         except OSError:
             pass
@@ -33,7 +35,7 @@ def videos_folder() -> Path:
 
 
 def _open(path: Path, fps: float, size: tuple[int, int]) -> cv2.VideoWriter:
-    """Open the video file for writing."""
+    """Open the output file for writing."""
     # Try the Windows Media Foundation H.264 encoder on Windows.
     # Otherwise, use MPEG-4.
     if sys.platform == "win32":
@@ -57,21 +59,28 @@ def _panel(img: np.ndarray, paper: int) -> np.ndarray:
 
 
 def side_by_side(camera: np.ndarray, corners, board: np.ndarray | None) -> np.ndarray:
-    """The camera with the found board on the left, the clean board on the right."""
+    """Compose the camera view with its board outline and the clean board."""
     left = _panel(camera, 30)
     if corners is not None:
         k = min(PANEL[0] / camera.shape[1], PANEL[1] / camera.shape[0])
         shift = [(PANEL[0] - camera.shape[1] * k) / 2, (PANEL[1] - camera.shape[0] * k) / 2]
-        cv2.polylines(left, [np.int32(np.round(np.asarray(corners) * k + shift))], True, (201, 227, 126), 2, cv2.LINE_AA)
+        cv2.polylines(
+            left,
+            [np.int32(np.round(np.asarray(corners) * k + shift))],
+            True,
+            (201, 227, 126),
+            2,
+            cv2.LINE_AA,
+        )
     right = np.full_like(left, 235) if board is None else _panel(board, 235)
     return np.hstack((left, right))
 
 
 class Recorder:
-    """Records the camera window as a video, in its own thread so that the live view stays fast."""
+    """Write the camera view and the clean board to a video from a separate thread."""
 
-    def __init__(self, folder: Path, fps: float = 20.):  # about 150 MB a minute on Windows
-        """The file name is the date and time."""
+    def __init__(self, folder: Path, fps: float = 20.0):  # about 150 MB a minute on Windows
+        """Create a file named after the current date and time."""
         self.path = Path(folder) / f"Calypso-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
         self.fps, self.error, self.frames = fps, None, 0
         self._latest, self._first, self._stop = None, None, threading.Event()
@@ -81,22 +90,22 @@ class Recorder:
 
     @property
     def seconds(self) -> int:
-        """How long we have been recording."""
+        """Return the length of the recording in seconds."""
         return int(time.monotonic() - self._started)
 
     def add(self, camera: np.ndarray, corners, board: np.ndarray | None) -> None:
-        """The newest picture. Returns at once."""
+        """Replace the picture to record next. The call returns immediately."""
         self._first = self._first or time.monotonic()  # Allow time for encoder startup
         self._latest = camera, None if corners is None else np.array(corners), board
 
     def stop(self) -> Path | None:
-        """Finish the file. Returns its path, or None when nothing could be written."""
+        """Finish the file and return its path, or None if nothing was written."""
         self._stop.set()
         self._thread.join()
         return self.path if self.frames and self.error is None else None
 
     def _run(self):
-        """The thread: write the newest picture at a steady speed. Repeat it if no new one came."""
+        """Write the latest picture at a constant rate and repeat it when necessary."""
         out = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +123,7 @@ class Recorder:
                         self.frames += 1
                 if last:
                     break
-                self._stop.wait(.5 / self.fps)
+                self._stop.wait(0.5 / self.fps)
         except (OSError, cv2.error) as exc:
             self.error = exc
         finally:

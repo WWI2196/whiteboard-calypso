@@ -1,12 +1,11 @@
-"""Scanner-style board box on the camera window, and moving its corners by hand.
+"""Board outline in the camera window, and manual corner adjustment.
 
-While Calypso searches, a guide box shows where to aim. When the board is found, the box
-glides from where it was onto the board's corners (like phone document-scanner apps) and the
-board is tinted. Any corner can then be dragged with the mouse; the pipeline uses those
-corners until `a` (back to automatic) or `r` (reset).
+A guide box shows where to aim while the search runs. When the board is found, the box moves to its
+corners. Any corner can be dragged with the mouse. The pipeline uses the adjusted corners until `a`
+(automatic) or `r` (reset) is pressed.
 
-Corner grabbing (nearest corner within a radius; press, drag, release) is adapted from the
-PolygonInteractor of andrewdcampbell/OpenCV-Document-Scanner, rewritten for OpenCV windows.
+The corner selection is adapted from the PolygonInteractor class of
+andrewdcampbell/OpenCV-Document-Scanner and was rewritten for OpenCV windows.
 """
 
 from __future__ import annotations
@@ -18,8 +17,11 @@ import numpy as np
 
 
 def guide_box(image_size: tuple[int, int], aspect: float = 4 / 3, fill: float = 0.7) -> np.ndarray:
-    """A centred rectangle (TL, TR, BR, BL) of the given width/height ratio, covering `fill`
-    of the frame in its tighter direction. Shown while no board is found."""
+    """Return a centred rectangle with the given width-to-height ratio.
+
+    `fill` is the share of the frame that it covers in the tighter direction. The corners are in TL,
+    TR, BR, BL order.
+    """
     w, h = image_size
     bh = min(fill * h, fill * w / aspect)
     bw = bh * aspect
@@ -28,17 +30,24 @@ def guide_box(image_size: tuple[int, int], aspect: float = 4 / 3, fill: float = 
 
 
 class ScanBox:
-    """The box drawn on the camera window: eases towards the board's corners, or back to the
-    guide box when the board is lost. Purely visual; the pipeline never uses it."""
+    """Animated outline in the camera window. The pipeline does not use it."""
 
     def __init__(self, glide_s: float = 0.12):
-        """glide_s: how fast the box moves to the board."""
-        self.glide_s = glide_s  # Animation time constant. Near completion after about three time constants.
+        """Create the outline. `glide_s` is the time constant of its movement in seconds."""
+        self.glide_s = (
+            glide_s  # Animation time constant. Near completion after about three time constants.
+        )
         self.shown: np.ndarray | None = None
 
-    def update(self, target: np.ndarray | None, image_size, dt: float, aspect: float = 4 / 3,
-               snap: bool = False) -> np.ndarray:
-        """Move the box a part of the way to the corners. dt: seconds since the last picture."""
+    def update(
+        self,
+        target: np.ndarray | None,
+        image_size,
+        dt: float,
+        aspect: float = 4 / 3,
+        snap: bool = False,
+    ) -> np.ndarray:
+        """Move the outline towards the target corners. `dt` is the time since the last picture."""
         goal = guide_box(image_size, aspect) if target is None else np.float32(target)
         if self.shown is None:
             self.shown = guide_box(
@@ -53,16 +62,19 @@ class ScanBox:
 
 
 class CornerEditor:
-    """Mouse dragging of one corner at a time, in frame pixels. Keeps its own copy of the
-    quad while dragging, so the corner being moved keeps its index even if it crosses another."""
+    """Mouse adjustment of one corner at a time, in frame pixels.
+
+    A separate copy of the corners is used during a drag, so the selected corner keeps its index
+    when it crosses another corner.
+    """
 
     def __init__(self):
-        """No corner is held."""
+        """Create an editor with no selected corner."""
         self.active: int | None = None
         self.quad: np.ndarray | None = None
 
     def press(self, pt, corners: np.ndarray | None, radius: float) -> bool:
-        """Mouse down: take the nearest corner, if it is close enough."""
+        """Select the nearest corner within `radius`. Return whether a corner was selected."""
         if corners is None:
             return False
         d = np.hypot(*(np.float32(corners) - np.float32(pt)).T)
@@ -73,14 +85,14 @@ class CornerEditor:
         return True
 
     def drag(self, pt) -> np.ndarray | None:
-        """Mouse moved: move the corner we hold."""
+        """Move the selected corner and return the adjusted corners."""
         if self.active is None:
             return None
         self.quad[self.active] = pt
         return self.quad.copy()
 
     def release(self) -> None:
-        """Mouse up: let the corner go."""
+        """Release the selected corner."""
         self.active, self.quad = None, None
 
 
@@ -96,10 +108,19 @@ def _dashed(img, a, b, colour, thick, dash):
         )
 
 
-def draw_box(img: np.ndarray, quad: np.ndarray, colour, found: bool, scale: float = 1.0,
-             active: int | None = None) -> None:
-    """Draw the box in place. Found: tinted board, solid border, round corner handles.
-    Searching: dashed guide box with corner brackets."""
+def draw_box(
+    img: np.ndarray,
+    quad: np.ndarray,
+    colour,
+    found: bool,
+    scale: float = 1.0,
+    active: int | None = None,
+) -> None:
+    """Draw the outline on the image in place.
+
+    A detected board has a tinted surface, solid sides and round corner handles. The guide box has
+    dashed sides and corner brackets.
+    """
     q = np.float32(quad)
     pts = q.astype(np.int32)
     t = max(1, int(round(2 * scale)))
@@ -108,7 +129,14 @@ def draw_box(img: np.ndarray, quad: np.ndarray, colour, found: bool, scale: floa
             _dashed(img, q[i], q[(i + 1) % 4], (255, 255, 255), t, 14 * scale)
             for j in (i - 1, i + 1):  # L-shaped bracket at each corner
                 end = q[i] + 0.12 * (q[j % 4] - q[i])
-                cv2.line(img, tuple(pts[i]), tuple(int(v) for v in end), (255, 255, 255), 3 * t, cv2.LINE_AA)
+                cv2.line(
+                    img,
+                    tuple(pts[i]),
+                    tuple(int(v) for v in end),
+                    (255, 255, 255),
+                    3 * t,
+                    cv2.LINE_AA,
+                )
         return
     x, y, w, h = cv2.boundingRect(pts)
     x0, y0 = max(x, 0), max(y, 0)

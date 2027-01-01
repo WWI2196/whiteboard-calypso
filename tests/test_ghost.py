@@ -1,5 +1,4 @@
-"""Ghost outline: the fast version (person's bounding box, OpenCV blend) matches the
-original full-board float version."""
+"""Person overlay: the optimised version matches the original full-board version."""
 
 import time
 
@@ -10,7 +9,7 @@ from calypso.occlusion import ghost_overlay
 
 
 def reference_ghost(clean, raw, mask, strength=0.25, outline=(40, 140, 255)):
-    """The original implementation (whole board, NumPy float32)."""
+    """Original implementation for the whole board in NumPy float32."""
     if mask is None or not mask.any():
         return clean
     m = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), 3)[..., None] * strength
@@ -52,26 +51,31 @@ def test_ghost_does_not_touch_its_input_or_far_pixels():
 def test_ghost_mask_at_the_border():
     clean, raw, _ = scene()
     mask = np.zeros(clean.shape[:2], bool)
-    mask[1000:, :300] = True  # The presenter is partially outside the board
+    mask[1000:, :300] = True  # The person is partially outside the board
     diff = np.abs(ghost_overlay(clean, raw, mask).astype(int) - reference_ghost(clean, raw, mask))
     assert diff.max() <= 2
 
 
 def test_fast_ghost_is_faster():
     clean, raw, mask = scene()
+
     def t(fn):
         fn(clean, raw, mask)
         s = time.perf_counter()
         for _ in range(10):
             fn(clean, raw, mask)
         return time.perf_counter() - s
+
     assert t(ghost_overlay) < 0.6 * t(reference_ghost)
 
 
 def test_ghost_outline_is_smooth_not_stepped():
-    """Found live: the outline round a finger had 4-px steps (the silhouette is measured at a
-    quarter of the board size). A smooth outline is about as long as the true one."""
+    """The outline of a finger is smooth although its mask has a quarter of the board resolution.
+
+    The length of a smooth outline is close to the length of the true one.
+    """
     from calypso.occlusion import StableBoard
+
     sb = StableBoard()
     small = np.zeros((282, 400), np.uint8)
     cv2.circle(small, (200, 141), 60, 1, -1)
@@ -82,9 +86,9 @@ def test_ghost_outline_is_smooth_not_stepped():
 
 
 def test_ghost_ignores_a_still_change_on_the_board():
-    """Found live: a patch that changed but doesn't move (lighting, exposure) was outlined as
-    blocky grid cells. Only moving people get a ghost; the patch is still held back."""
+    """A stationary change in light or exposure is held back but not outlined as a person."""
     from calypso.occlusion import StableBoard
+
     sb = StableBoard()
     board = np.full((1128, 1600, 3), 230, np.uint8)
     lit = board.copy()
@@ -101,10 +105,9 @@ def test_ghost_ignores_a_still_change_on_the_board():
 
 
 def test_a_brightness_change_plus_a_moving_hand_is_not_a_whole_board_person():
-    """Found live: the camera's exposure changed and stayed, then a hand moved. The whole
-    board differed from the kept copy and touched the motion, so all of it became the
-    'person': viewers saw the board tinted and outlined."""
+    """A change in exposure together with a moving hand must not mark the whole board."""
     from calypso.occlusion import StableBoard
+
     sb = StableBoard()
     board = np.full((1128, 1600, 3), 225, np.uint8)
     cv2.putText(board, "x^2 + y^2", (200, 600), cv2.FONT_HERSHEY_SIMPLEX, 5, (40, 40, 40), 12)
@@ -123,10 +126,9 @@ def test_a_brightness_change_plus_a_moving_hand_is_not_a_whole_board_person():
 
 
 def test_a_moving_shadow_is_not_a_person():
-    """Found live: someone moving beside the sheet cast a soft shadow across it (a lamp
-    nearby). The darker area touched motion, so up to 30% of the board was tinted and
-    outlined as a 'person' with nobody on the board."""
+    """The soft shadow of a person beside the board must not be outlined."""
     from calypso.occlusion import StableBoard
+
     board = np.full((1128, 1600, 3), 225, np.uint8)
     cv2.putText(board, "x^2 + y^2", (200, 600), cv2.FONT_HERSHEY_SIMPLEX, 5, (40, 40, 40), 12)
     xx = np.arange(1600, dtype=np.float32)

@@ -1,9 +1,8 @@
-"""Synthetic whiteboard scenes with known ground truth, for tests and benchmarks.
+"""Rendered whiteboard scenes with exact reference data, for tests and benchmarks.
 
-A board image (text in three marker colours, optional ArUco corner markers) is projected
-into a camera frame through a real pinhole camera (rotation + distance), then lit
-unevenly, given a glare spot and sensor noise, and optionally partly covered by people.
-Because we made the scene, we know exactly where the corners are and which pixels are ink.
+A board image with text in three marker colours and optional ArUco markers is projected into the
+frame of a pinhole camera. Uneven light, glare and sensor noise are added, and people can cover part
+of the board. The corners and the ink pixels are therefore known exactly.
 """
 
 from __future__ import annotations
@@ -24,10 +23,19 @@ COLOURS = [(20, 20, 20), (200, 40, 40), (30, 120, 30)]  # BGR: black, blue, gree
 
 
 def board_image(markers: bool = True, text_scale: float = 2.2, thickness: int = 5) -> np.ndarray:
+    """Return the flat board with text and optional markers."""
     b = np.full((BOARD_H, BOARD_W, 3), 245, np.uint8)
     for i, t in enumerate(TEXT):
-        cv2.putText(b, t, (160, 280 + 200 * i), cv2.FONT_HERSHEY_SIMPLEX, text_scale,
-                    COLOURS[i], thickness, cv2.LINE_AA)
+        cv2.putText(
+            b,
+            t,
+            (160, 280 + 200 * i),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            text_scale,
+            COLOURS[i],
+            thickness,
+            cv2.LINE_AA,
+        )
     if markers:
         d = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         s, q = MARKER, MARGIN
@@ -41,14 +49,20 @@ def board_image(markers: bool = True, text_scale: float = 2.2, thickness: int = 
 
 
 def ink_mask(markers: bool = False) -> np.ndarray:
-    """Ground-truth ink pixels of the board image (text only, not markers)."""
+    """Return the ink pixels of the board image, without the markers."""
     return cv2.cvtColor(board_image(markers), cv2.COLOR_BGR2GRAY) < 200
 
 
-def camera_corners(yaw_deg: float, pitch_deg: float = 8.0, distance_cm: float = 300.0,
-                   shift=(0.0, 0.0), f: float = 1400.0, size=(1920, 1080),
-                   board_cm=(120.0, 90.0)) -> np.ndarray:
-    """Image corners (TL, TR, BR, BL) of a board seen by a pinhole camera."""
+def camera_corners(
+    yaw_deg: float,
+    pitch_deg: float = 8.0,
+    distance_cm: float = 300.0,
+    shift=(0.0, 0.0),
+    f: float = 1400.0,
+    size=(1920, 1080),
+    board_cm=(120.0, 90.0),
+) -> np.ndarray:
+    """Return the image corners (TL, TR, BR, BL) of a board seen by a pinhole camera."""
     W, H = board_cm
     obj = np.array([[-W / 2, -H / 2, 0], [W / 2, -H / 2, 0], [W / 2, H / 2, 0], [-W / 2, H / 2, 0]])
     R, _ = cv2.Rodrigues(np.array([np.radians(pitch_deg), np.radians(yaw_deg), 0.0]))
@@ -60,6 +74,8 @@ def camera_corners(yaw_deg: float, pitch_deg: float = 8.0, distance_cm: float = 
 
 @dataclass
 class Scene:
+    """A rendered frame and its reference data."""
+
     frame: np.ndarray
     corners: np.ndarray  # true board corners in the frame
     H: np.ndarray  # board image -> frame homography
@@ -68,11 +84,12 @@ class Scene:
 
 
 def lens_matrix(f: float = 1400.0, size=(1920, 1080)) -> np.ndarray:
+    """Return the camera matrix of a lens with the given field of view."""
     return np.array([[f, 0, size[0] / 2], [0, f, size[1] / 2], [0, 0, 1.0]])
 
 
 def distort_points(pts, K, dist) -> np.ndarray:
-    """Ideal pixel positions -> where a lens with `dist` puts them."""
+    """Return the positions of ideal points after distortion by the lens."""
     p = np.asarray(pts, np.float64).reshape(-1, 2)
     xn = (p - K[:2, 2]) / np.array([K[0, 0], K[1, 1]])
     out, _ = cv2.projectPoints(
@@ -85,21 +102,27 @@ _LENS_MAPS: dict = {}
 
 
 def distort_frame(frame: np.ndarray, K, dist) -> np.ndarray:
-    """The image a lens with `dist` would record of the ideal (pinhole) image `frame`."""
+    """Return the image that a distorting lens would record of the ideal image."""
     h, w = frame.shape[:2]
     key = (h, w, tuple(np.round(K.ravel(), 3)), tuple(np.round(np.ravel(dist), 6)))
     if key not in _LENS_MAPS:
         grid = np.mgrid[0:h, 0:w][::-1].reshape(2, -1).T.astype(np.float64).reshape(-1, 1, 2)
-        und = cv2.undistortPoints(grid, K, np.asarray(dist, np.float64), P=K).reshape(h, w, 2).astype(np.float32)
+        und = (
+            cv2.undistortPoints(grid, K, np.asarray(dist, np.float64), P=K)
+            .reshape(h, w, 2)
+            .astype(np.float32)
+        )
         _LENS_MAPS[key] = (und[..., 0].copy(), und[..., 1].copy())
     mx, my = _LENS_MAPS[key]
     return cv2.remap(frame, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
 
 
 def draw_clutter(img: np.ndarray, items: list, seed: int = 0) -> None:
-    """Room objects that look a bit like a board: (kind, (x, y, w, h)) in frame px.
-    door: tall, brown, framed. poster: busy picture with a white margin. window: bright
-    panes with bars. frame: dark picture frame. shelf: horizontal edges."""
+    """Draw room objects that resemble a board: (kind, (x, y, w, h)) in frame pixels.
+
+    The kinds are door (tall, brown and framed), poster (detailed picture with a white margin),
+    window (bright panes with bars), frame (dark picture frame) and shelf (horizontal edges).
+    """
     rng = np.random.default_rng(seed + 1000)
     for kind, (x, y, w, h) in items:
         x, y, w, h = int(x), int(y), int(w), int(h)
@@ -112,9 +135,16 @@ def draw_clutter(img: np.ndarray, items: list, seed: int = 0) -> None:
             m = max(4, w // 14)
             pic = rng.integers(0, 255, (max(2, h // 12), max(2, w // 12), 3), dtype=np.uint8)
             pic = cv2.resize(pic, (w - 2 * m, h - 3 * m), interpolation=cv2.INTER_CUBIC)
-            img[y + m:y + h - 2 * m, x + m:x + w - m] = pic
-            cv2.putText(img, "SEMINAR", (x + m, y + h - m // 2), cv2.FONT_HERSHEY_SIMPLEX,
-                        max(0.4, w / 300), (30, 30, 160), 2)
+            img[y + m : y + h - 2 * m, x + m : x + w - m] = pic
+            cv2.putText(
+                img,
+                "SEMINAR",
+                (x + m, y + h - m // 2),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                max(0.4, w / 300),
+                (30, 30, 160),
+                2,
+            )
         elif kind == "window":
             cv2.rectangle(img, (x - 6, y - 6), (x + w + 6, y + h + 6), (200, 200, 200), -1)
             cv2.rectangle(img, (x, y), (x + w, y + h), (250, 245, 235), -1)
@@ -122,7 +152,13 @@ def draw_clutter(img: np.ndarray, items: list, seed: int = 0) -> None:
             cv2.line(img, (x, y + h // 2), (x + w, y + h // 2), (150, 150, 150), max(3, w // 40))
         elif kind == "frame":
             cv2.rectangle(img, (x, y), (x + w, y + h), (30, 30, 30), -1)
-            cv2.rectangle(img, (x + w // 10, y + h // 10), (x + w - w // 10, y + h - h // 10), (150, 170, 160), -1)
+            cv2.rectangle(
+                img,
+                (x + w // 10, y + h // 10),
+                (x + w - w // 10, y + h - h // 10),
+                (150, 170, 160),
+                -1,
+            )
         elif kind == "shelf":
             for k in range(4):
                 yy = y + k * h // 3
@@ -131,16 +167,32 @@ def draw_clutter(img: np.ndarray, items: list, seed: int = 0) -> None:
             raise ValueError(kind)
 
 
-def render(corners, wall: int = 90, markers: bool = True, people: list | None = None,
-           seed: int = 0, glare: bool = True, light: bool = True, noise: float = 4.0,
-           size=(1920, 1080), blur: float = 0.0, board: np.ndarray | None = None,
-           clutter: list | None = None, exposure: float = 1.0, motion_blur: float = 0.0,
-           lens: tuple | None = None) -> Scene:
-    """people: list of (cx, cy, rx, ry) ellipses (torso) with a head above, in frame px.
-    clutter: room objects behind the board (see draw_clutter). exposure < 1: a dim room
-    (applied before noise, so low light is also noisier). motion_blur: length in px of a
-    horizontal camera shake smear. lens: (K, dist) bends the image like a real lens;
-    `corners` are then where the lens puts them and `ideal` the pinhole corners."""
+def render(
+    corners,
+    wall: int = 90,
+    markers: bool = True,
+    people: list | None = None,
+    seed: int = 0,
+    glare: bool = True,
+    light: bool = True,
+    noise: float = 4.0,
+    size=(1920, 1080),
+    blur: float = 0.0,
+    board: np.ndarray | None = None,
+    clutter: list | None = None,
+    exposure: float = 1.0,
+    motion_blur: float = 0.0,
+    lens: tuple | None = None,
+) -> Scene:
+    """Render a board in a room and return the scene.
+
+    people       list of (cx, cy, rx, ry) ellipses for bodies with a head above, in frame px
+    clutter      objects behind the board, see draw_clutter
+    exposure     brightness factor below 1 for a dim room, applied before the noise
+    motion_blur  length of a horizontal camera shake in pixels
+    lens         (K, dist) of a distorting lens; `corners` are then the distorted positions
+                 and `ideal` contains the pinhole positions
+    """
     fw, fh = size
     b = board_image(markers) if board is None else board
     src = np.float32([[0, 0], [BOARD_W, 0], [BOARD_W, BOARD_H], [0, BOARD_H]])
@@ -152,7 +204,7 @@ def render(corners, wall: int = 90, markers: bool = True, people: list | None = 
         b, Hm, (fw, fh), dst=sc, borderMode=cv2.BORDER_TRANSPARENT, flags=cv2.INTER_AREA
     )
     pm = np.zeros((fh, fw), np.uint8)
-    for (cx, cy, rx, ry) in people or []:
+    for cx, cy, rx, ry in people or []:
         cv2.ellipse(sc, (int(cx), int(cy)), (int(rx), int(ry)), 0, 0, 360, (60, 50, 45), -1)
         cv2.circle(sc, (int(cx), int(cy - ry - 0.25 * ry)), int(0.5 * rx), (120, 140, 170), -1)
         cv2.ellipse(pm, (int(cx), int(cy)), (int(rx), int(ry)), 0, 0, 360, 255, -1)
@@ -185,6 +237,7 @@ def render(corners, wall: int = 90, markers: bool = True, people: list | None = 
 
 
 def corner_error(det, truth) -> float:
+    """Return the largest distance between detected and true corners."""
     if det is None:
         return float("inf")
     return float(np.max(np.linalg.norm(np.float32(det) - np.float32(truth), axis=1)))
@@ -201,15 +254,22 @@ CLUTTER_KINDS = ["door", "poster", "window", "frame", "shelf"]
 
 
 def busy_room(seed: int, size=(1920, 1080)):
-    """A random room: board at 0-55 degrees, 2-4 look-alike objects beside it, random wall.
-    Returns (board corners, clutter list, wall shade)."""
+    """Return a random room: (board corners, objects, wall brightness).
+
+    The board is seen at 0 to 55 degrees with two to four similar objects beside it.
+    """
     r = np.random.default_rng(seed)
     fw, fh = size
     ang, bw = r.uniform(0, 55), r.uniform(380, 800) * fw / 1920
     cx, cy = r.uniform(0.36, 0.62) * fw, r.uniform(0.4, 0.57) * fh
     hw, hh = bw / 2 * np.cos(np.radians(ang)), bw * r.uniform(0.5, 0.75) / 2
     t = r.uniform(0, 0.2) * hh
-    quad = [[cx - hw, cy - hh + t], [cx + hw, cy - hh - t], [cx + hw, cy + hh + t], [cx - hw, cy + hh - t]]
+    quad = [
+        [cx - hw, cy - hh + t],
+        [cx + hw, cy - hh - t],
+        [cx + hw, cy + hh + t],
+        [cx - hw, cy + hh - t],
+    ]
     x0, x1 = cx - hw - 40, cx + hw + 40
     items = []
     for _ in range(r.integers(2, 5)):
@@ -225,7 +285,7 @@ def busy_room(seed: int, size=(1920, 1080)):
 
 
 def load_strong(*args, **kwargs):
-    """Settings with the strong cleaning ("scan"), for the tests that judge its strokes."""
+    """Load settings with the `scan` look, for tests that evaluate its strokes."""
     settings = load(*args, **kwargs)
     settings.clean.preset = "scan"
     return settings

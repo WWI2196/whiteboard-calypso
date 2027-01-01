@@ -84,7 +84,7 @@ class Recorder:
         self.path = Path(folder) / f"Calypso-{time.strftime('%Y%m%d-%H%M%S')}.mp4"
         self.fps, self.error, self.frames = fps, None, 0
         self._latest, self._first, self._stop = None, None, threading.Event()
-        self._started = time.monotonic()
+        self._started, self._stopped = time.monotonic(), float("inf")
         self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
         self._thread.start()
 
@@ -100,6 +100,7 @@ class Recorder:
 
     def stop(self) -> Path | None:
         """Finish the file and return its path, or None if nothing was written."""
+        self._stopped = time.monotonic()
         self._stop.set()
         self._thread.join()
         return self.path if self.frames and self.error is None else None
@@ -118,7 +119,11 @@ class Recorder:
                 if latest is not None:
                     if latest is not drawn:
                         drawn, picture = latest, side_by_side(*latest)
-                    while self.frames <= (time.monotonic() - self._first) * self.fps:
+                    # A slow encoder may still be writing after the stop. Do not extend the video.
+                    while (
+                        self.frames
+                        <= (min(time.monotonic(), self._stopped) - self._first) * self.fps
+                    ):
                         out.write(picture)
                         self.frames += 1
                 if last:

@@ -114,9 +114,8 @@ def test_person_close_to_the_camera_is_not_a_camera_bump():
     from calypso.pipeline import Pipeline
     from calypso.settings import load
 
-    sheet = np.float32(
-        [[150, 380], [560, 420], [540, 700], [130, 660]]
-    )  # little texture to lock on
+    # Little texture to lock on
+    sheet = np.float32([[150, 380], [560, 420], [540, 700], [130, 660]])
     pipe = Pipeline(load("no-markers").validate())
     for k in range(60):
         cx = 1700 - min(k, 30) * 20  # walks in, then stands still for 1 s

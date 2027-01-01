@@ -133,9 +133,8 @@ def test_pipeline_write_then_erase_takes_pre_erase_snapshot():
     assert "pre-erase" in kinds
     snap = pipe.history.image([i.kind for i in pipe.history.items].index("pre-erase"))
     h = snap.shape[0]
-    assert (
-        ink_mask(snap)[int(0.5 * h / 4) : int(0.85 * h / 4)].mean() > 0.01
-    )  # Recover the erased lines from history
+    # Recover the erased lines from history
+    assert ink_mask(snap)[int(0.5 * h / 4) : int(0.85 * h / 4)].mean() > 0.01
 
 
 def test_server_history_endpoints():

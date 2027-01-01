@@ -28,6 +28,7 @@ def _pins(text):
 @pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
 @pytest.mark.parametrize("name", FILES)
 def test_requirements_file_matches_the_lock(name):
+    # The export is identical when the native build group is disabled
     out = subprocess.run(
         ["uv", "export", "--frozen", "--format", "requirements-txt", "--no-hashes", *FILES[name]],
         cwd=ROOT,
@@ -35,7 +36,7 @@ def test_requirements_file_matches_the_lock(name):
         text=True,
         check=True,
         env={**os.environ, "UV_NO_GROUP": ""},
-    ).stdout  # The export is identical when the native build group is disabled
+    ).stdout
     assert _pins((ROOT / name).read_text()) == _pins(out), (
         f"{name} is stale: run `uv run poe requirements`"
     )

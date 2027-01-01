@@ -130,6 +130,25 @@ def start_server(s, history=None):
     return srv
 
 
+def _log_row(n, r) -> list:
+    """Return the CSV log entry of one processed frame."""
+    corners = r.corners.ravel().tolist() if r.corners is not None else [""] * 8
+    return [
+        n,
+        r.status,
+        r.method,
+        r.detection.markers if r.detection else 0,
+        r.camera,
+        *corners,
+        f"{r.pose.angle_deg:.1f}" if r.pose else "",
+        f"{r.pose.distance_cm:.0f}" if r.pose and r.pose.distance_cm else "",
+        f"{r.timings.get('detect', 0):.2f}",
+        f"{r.timings.get('clean', 0):.2f}",
+        f"{r.timings.get('total', 0):.2f}",
+        "; ".join(r.warnings),
+    ]
+
+
 def cmd_run(a) -> int:
     """Run Calypso on a camera or a clip.
 
@@ -234,12 +253,8 @@ def cmd_run(a) -> int:
     line_zoom = 1.0
     last_size = None
     box, editor = ScanBox(), CornerEditor()
-    ui = {
-        "scale": 1.0,
-        "mouse": None,
-        "redo": False,
-        "quad": None,
-    }  # Displayed quad in camera coordinates
+    # Displayed quad in camera coordinates
+    ui = {"scale": 1.0, "mouse": None, "redo": False, "quad": None}
     aspect = pipe.model.width / pipe.model.height if pipe.model else 4 / 3
     t_draw = time.perf_counter()
 
@@ -303,14 +318,11 @@ def cmd_run(a) -> int:
                 try:
                     new = open_source(str(srv.wanted_camera), s.camera.width, s.camera.height)
                     src.release()
-                    src, last_id = (
-                        new,
-                        None,
-                    )  # Changing the input identity resets the pipeline below
+                    # Changing the input identity resets the pipeline below
+                    src, last_id = (new, None)
                     print(f"Camera {src.spec} chosen in the viewer")
-                except (
-                    SystemExit
-                ) as exc:  # Keep the previous camera if the replacement delivers no frame
+                except SystemExit as exc:
+                    # Keep the previous camera if the replacement delivers no frame
                     print(exc, file=sys.stderr)
                 srv.camera_chosen(src.spec)
             if not paused or frame is None:
@@ -392,33 +404,15 @@ def cmd_run(a) -> int:
                 )
                 t_last = now
                 if log:
-                    c = r.corners.ravel().tolist() if r.corners is not None else [""] * 8
-                    pz = r.pose
-                    log.writerow(
-                        [
-                            n,
-                            r.status,
-                            r.method,
-                            r.detection.markers if r.detection else 0,
-                            r.camera,
-                            *c,
-                            f"{pz.angle_deg:.1f}" if pz else "",
-                            f"{pz.distance_cm:.0f}" if pz and pz.distance_cm else "",
-                            f"{r.timings.get('detect', 0):.2f}",
-                            f"{r.timings.get('clean', 0):.2f}",
-                            f"{r.timings.get('total', 0):.2f}",
-                            "; ".join(r.warnings),
-                        ]
-                    )
+                    log.writerow(_log_row(n, r))
                 if a.headless:
                     if a.max_frames and n >= a.max_frames:
                         break
                     continue
             if a.headless:
                 continue
-            if (
-                paused and ui["redo"] and frame is not None
-            ):  # Reprocess the paused frame after a manual corner edit
+            # Reprocess the paused frame after a manual corner edit
+            if paused and ui["redo"] and frame is not None:
                 r = pipe.process(frame)
                 if r.notice:
                     notice, saved_until = r.notice, time.perf_counter() + 5
@@ -452,9 +446,8 @@ def cmd_run(a) -> int:
             )
             t_draw, ui["quad"] = t_now, quad
             cam = draw_camera(shown, r, extra, box=quad, active=editor.active)
-            ui["scale"] = min(
-                1.0, 960 / cam.shape[1], 720 / cam.shape[0]
-            )  # Match the scale used when fitting the camera preview
+            # Match the scale used when fitting the camera preview
+            ui["scale"] = min(1.0, 960 / cam.shape[1], 720 / cam.shape[0])
             cam = fit(cam)
             big = (
                 magnifier(shown, *ui["mouse"])

@@ -44,9 +44,8 @@ def settings_for(clip: dict, base: Path | None = None):
         s.board.margin_cm = clip.get("margin_cm", s.board.margin_cm)
     if clip.get("method"):
         s.detect.method = clip["method"]
-    s.occlusion.segmenter = clip.get(
-        "segmenter", s.occlusion.segmenter
-    )  # Live capture enables deblurring automatically
+    # Live capture enables deblurring automatically
+    s.occlusion.segmenter = clip.get("segmenter", s.occlusion.segmenter)
     if clip.get("calibration"):
         s.camera.calibration = str(base / clip["calibration"]) if base else clip["calibration"]
     return s.validate()

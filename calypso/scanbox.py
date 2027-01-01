@@ -50,9 +50,8 @@ class ScanBox:
         """Move the outline towards the target corners. `dt` is the time since the last picture."""
         goal = guide_box(image_size, aspect) if target is None else np.float32(target)
         if self.shown is None:
-            self.shown = guide_box(
-                image_size, aspect
-            )  # Animate the guide into the first detected outline
+            # Animate the guide into the first detected outline
+            self.shown = guide_box(image_size, aspect)
         if snap:
             self.shown = goal.copy()
         else:

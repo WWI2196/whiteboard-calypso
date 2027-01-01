@@ -256,9 +256,8 @@ class StableBoard:
         seen = np.ones((gy, gx), bool)
         if person_mask is not None:  # Exclude the person from the global motion check
             seen = shrink(np.float32(person_mask), (gx, gy)) == 0
-        if (
-            seen.any() and unstable[seen].mean() > 0.6
-        ):  # Widespread change suggests exposure, lighting or camera motion
+        # Widespread change suggests exposure, lighting or camera motion
+        if seen.any() and unstable[seen].mean() > 0.6:
             self.still[:] = 0
             self.person_small = None
             return self.board

@@ -77,10 +77,8 @@ def _fallbacks(small: np.ndarray):
     wlo, whi = np.percentile(wh[::4, ::4], (1, 99))
     w_img, wg, wb = _stretched(wh, wlo, whi, 16.0)
     lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
-    ab = (
-        float(np.median(lab[::4, ::4, 1])),
-        float(np.median(lab[::4, ::4, 2])),
-    )  # Wall chroma in Lab space
+    # Wall chroma in Lab space
+    ab = (float(np.median(lab[::4, ::4, 1])), float(np.median(lab[::4, ::4, 2])))
     cd = cv2.GaussianBlur(colour_distance(small, ab), (5, 5), 0)
     clo, chi = np.percentile(cd[::4, ::4], (1, 99.5))
     c_img, cg, cb = _stretched(cd, clo, chi, 4.0)
@@ -355,9 +353,8 @@ def _trim(gray: np.ndarray, quad: np.ndarray):
         H = cv2.getPerspectiveTransform(turned, np.float32([[0, 0], [w, 0], [w, h], [0, h]]))
         patch = cv2.warpPerspective(gray, H, (w, h))
         pale = np.uint8(patch >= 0.72 * np.median(patch))
-        pale = cv2.morphologyEx(pale, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))[
-            h * 2 // 3 :
-        ]  # Close narrow gaps left by pen strokes
+        # Close narrow gaps left by pen strokes
+        pale = cv2.morphologyEx(pale, cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))[h * 2 // 3 :]
         x = np.flatnonzero(pale[0] & (pale.min(axis=0) == 0))
         if len(x) < 0.3 * w:
             continue

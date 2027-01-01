@@ -67,9 +67,8 @@ def test_thin_black_pen_under_a_warm_lamp_does_not_turn_brown():
     """Webcam compression keeps brightness sharp and blurs colour."""
     ink = np.zeros(SIZE[::-1], np.uint8)
     cv2.putText(ink, "Hello from here", (50, 140), 0, 0.9, 255, 1, cv2.LINE_AA)
-    board = (
-        np.float32((104, 123, 150)) - 7 / 255 * ink[:, :, None]
-    )  # Use an equal intensity drop in each colour channel
+    # Use an equal intensity drop in each colour channel
+    board = np.float32((104, 123, 150)) - 7 / 255 * ink[:, :, None]
     board += np.random.default_rng(0).normal(0, 0.4, board.shape)
     out = Cleaner("scan").scan_small(np.float32(board), SIZE)
     assert (out.min(axis=2)[ink > 200] < 200).mean() > 0.8

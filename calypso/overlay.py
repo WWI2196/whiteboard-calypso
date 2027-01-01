@@ -220,7 +220,7 @@ def _camera_controls(vis, r, extra):
     hint = "Space  Resume" if extra.get("paused") else "Space  Pause"
     write(
         f"{hint}      C  Style      B  Compare      D  Read      "
-        "K  Save board      H  Setup      Q  Quit",
+        "K  Save board      H  Close      Q  Quit",
         15,
         h / scale - 11,
     )
@@ -322,15 +322,10 @@ def frame_board(board: np.ndarray) -> np.ndarray:
 def waiting_board(size=(1200, 900), msg: str = "Looking for the board...") -> np.ndarray:
     """Return the picture that is shown until a board is found."""
     img = np.full((size[1], size[0], 3), 255, np.uint8)
-    _text(img, msg, (40, size[1] // 2), 1.2, WHITE, 2)
-    _text(
-        img,
-        "Keep all four corners in view. Tracking starts automatically.",
-        (40, size[1] // 2 + 50),
-        0.7,
-        (200, 200, 200),
-        1,
-    )
+    font, y = cv2.FONT_HERSHEY_SIMPLEX, size[1] // 2
+    hint = "Keep all four corners in view. Tracking starts automatically."
+    cv2.putText(img, msg, (40, y), font, 1.2, (40, 37, 32), 2, cv2.LINE_AA)
+    cv2.putText(img, hint, (40, y + 50), font, 0.7, (108, 99, 96), 1, cv2.LINE_AA)
     return img
 
 

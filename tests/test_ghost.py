@@ -116,9 +116,8 @@ def test_a_brightness_change_plus_a_moving_hand_is_not_a_whole_board_person():
         frame = board if k < 12 else cv2.convertScaleAbs(board, alpha=0.8)
         if k >= 12:
             frame = frame.copy()
-            cv2.circle(
-                frame, (1300 + 15 * (k % 6), 900), 90, (90, 110, 140), -1
-            )  # Move the hand across the saved board
+            # Move the hand across the saved board
+            cv2.circle(frame, (1300 + 15 * (k % 6), 900), 90, (90, 110, 140), -1)
         sb.update(frame, frame, now=t)
         t += 0.125
     m = sb.person_mask((1600, 1128))

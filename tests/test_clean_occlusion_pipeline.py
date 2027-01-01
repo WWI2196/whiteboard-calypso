@@ -100,9 +100,8 @@ def test_stableboard_keeps_writing_behind_a_person():
     region = (slice(300, 900), slice(470, 730))  # Probe the region covered by the person
     diff = cv2.absdiff(kept[region], clean_board[region]).mean()
     assert diff < 3.0, f"person leaked into the kept board (mean diff {diff:.1f})"
-    assert (
-        sb.person_mask((BOARD_W, BOARD_H)) is not None
-    )  # Check that the foreground outline is present
+    # Check that the foreground outline is present
+    assert sb.person_mask((BOARD_W, BOARD_H)) is not None
 
 
 def test_pipeline_end_to_end():

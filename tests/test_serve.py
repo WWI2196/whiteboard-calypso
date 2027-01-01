@@ -225,9 +225,8 @@ def test_simulated_head_watches_the_board_and_moves_gently(tmp_path):
     done = subprocess.run([node, str(script)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     yaw, pitch, z = np.array(json.loads(done.stdout)).T
-    assert (
-        0.7 < (np.abs(yaw) < 0.24).mean() < 0.99
-    )  # Facing roughly towards the board, with occasional side glances
+    # Facing roughly towards the board, with occasional side glances
+    assert 0.7 < (np.abs(yaw) < 0.24).mean() < 0.99
     assert np.abs(yaw).max() < 0.5  # Keep the board visible throughout the motion
     assert np.abs(np.diff(yaw)).max() * 30 < 2.0  # Limit angular velocity in radians per second
     assert np.abs(pitch).max() < 0.4 and z.min() > -0.75 and z.max() < 0.1
@@ -293,12 +292,8 @@ def test_vr_pointer_ends_where_the_trigger_acts():
     out = json.loads(
         subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
     )
-    assert out["dots"] == [
-        True,
-        True,
-        False,
-        False,
-    ]  # Aim at the board, toolbar, surrounding room and behind the viewer
+    # Aim at the board, toolbar, surrounding room and behind the viewer
+    assert out["dots"] == [True, True, False, False]
     assert out["to"] == pytest.approx([0.4, 0.2, -1.5])
     assert out["done"] == [3]  # The toolbar centre selects the fourth room
     assert out["crop"] == pytest.approx([0.55, 0.1, 0.4])  # Zoom around the controller hit point

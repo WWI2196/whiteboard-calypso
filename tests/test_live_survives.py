@@ -160,11 +160,6 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
             "1",
         ]
     )
-    assert answers == [
-        1,
-        403,
-        2,
-        2,
-        2,
-    ]  # Reject cross-origin selection and retain the old camera when the replacement fails
+    # Reject cross-origin selection and retain the old camera when the replacement fails
+    assert answers == [1, 403, 2, 2, 2]
     assert [c.spec for c in opened] == [1, 2] and all(c.released for c in opened)

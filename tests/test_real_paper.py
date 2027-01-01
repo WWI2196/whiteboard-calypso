@@ -8,9 +8,8 @@ from calypso.enhance import Cleaner
 from calypso.track import Tracker
 from scenes import QUAD_30, corner_error
 
-SHEET = np.float32(
-    [[820, 725], [1125, 718], [1139, 926], [812, 930]]
-)  # 3% of the frame, as measured
+# 3% of the frame, as measured
+SHEET = np.float32([[820, 725], [1125, 718], [1139, 926], [812, 930]])
 
 
 def _beige_wall_with_white_sheet(seed=0):
@@ -81,9 +80,8 @@ def _lamp_pool_around_a_bluish_sheet(seed=0):
     wall = np.float32((70, 105, 135)) * (1 - pool) + np.float32((205, 218, 228)) * pool
     sheet = np.zeros((1080, 1920), np.uint8)
     cv2.fillPoly(sheet, [SHEET.astype(np.int32)], 255)
-    frame = np.where(
-        sheet[..., None] > 0, np.float32((228, 214, 205)), wall
-    )  # Same luminance with a blue tint
+    # Same luminance with a blue tint
+    frame = np.where(sheet[..., None] > 0, np.float32((228, 214, 205)), wall)
     frame = cv2.GaussianBlur(frame, (0, 0), 2.0) + rng.normal(0, 3, frame.shape)
     return np.clip(frame, 0, 255).astype(np.uint8)
 

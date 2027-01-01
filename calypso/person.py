@@ -177,17 +177,15 @@ class PersonSegmenter:
         sw = min(self.work_width, w)
         small = cv2.cvtColor(shrink(frame, (sw, int(sw * h / w))), cv2.COLOR_BGR2RGB)
         ts = int((time.monotonic() - self._t0) * 1000)
-        ts = max(
-            ts, self._last_ts + 1
-        )  # MediaPipe VIDEO mode requires strictly increasing timestamps
+        # MediaPipe VIDEO mode requires strictly increasing timestamps
+        ts = max(ts, self._last_ts + 1)
         self._last_ts = ts
         # Use one minus the model's per-pixel background confidence as foreground confidence.
         res = self.seg.segment_for_video(
             self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=small), ts
         )
-        person = 1.0 - np.squeeze(
-            res.confidence_masks[0].numpy_view()
-        )  # Class 0 represents the background
+        # Class 0 represents the background
+        person = 1.0 - np.squeeze(res.confidence_masks[0].numpy_view())
         mask, self.soft = refine_person(
             person, cv2.cvtColor(small, cv2.COLOR_RGB2BGR), self.threshold, soft=True
         )

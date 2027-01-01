@@ -83,10 +83,67 @@ uses Python 3.12 and works without a compiler. For the C++ backend, install the
 | Use a measured board | Add its width and height in centimetres, such as `--board 180x120` |
 | Try sample scenes without a camera | `uv run poe runs-demo` writes the report to `logs/demo/runs.md` |
 
-Press `r` to find the board again, `g` to toggle the presenter outline,
-`l` for lens calibration or `h` for the camera display details. Use `k` to save
-the clean board, `s` to save camera and board images, and `e` to export the
-saved boards as a PDF. [All desktop controls](docs/GUIDE.md#keys)
+### Keyboard shortcuts in the camera window
+
+Click the camera or the board window first, then press a key.
+
+| Key | Action | Use it when |
+|---|---|---|
+| `h` | Show or hide the details panel | The board size in pixels, viewing angle, focus, light or stage timings are needed |
+| `g` | Show the presenter as a translucent figure, or hide them | The audience should see where the presenter is pointing |
+| `l` | Open lens calibration | A new or wide-angle camera is used for the first time |
+| `b` | Compare with the uncleaned camera picture | The effect of the cleaning should be checked |
+| `d` | Enlarge one line of writing. `,` `.` change the line, `-` `+` the zoom | The writing is too small to read |
+| `r` | Find the board again | The outline is wrong, or the camera or board was moved |
+| Mouse, `a` | Drag a corner by hand. `a` returns to automatic corners | The edges cannot be found automatically |
+| `m` | Change the detector: automatic, markers or edges | Printed markers are used, or should be ignored |
+| `f` | Turn far mode on or off | The board is small in the camera picture |
+| `c` | Change the cleaning style | The default natural look does not suit the board |
+| `p` | Turn person removal on or off | Nobody stands in front, or the raw view is wanted |
+| Space | Pause or resume | A moment should stay on the screen |
+| `[` `]` | Show an earlier or later saved board | Erased writing is needed again |
+| `k` | Save the clean board as an image | Only the writing is needed |
+| `s` | Save the camera picture and the board | Both views are needed for a report |
+| `v` | Start or stop a video of both views | A lecture or test should be recorded |
+| `e` | Export the saved boards as a PDF | The lecture notes should be shared |
+| `q`, Esc | Quit | |
+
+| `h`: details panel | `l`: lens calibration |
+|---|---|
+| ![Camera window with the details panel open](docs/images/key-h-details.jpg) | ![Lens calibration screen](docs/images/key-l-calibration.jpg) |
+| **`g`: translucent presenter** | **`b`: comparison with the camera picture** |
+| ![Board with a translucent presenter in front of the writing](docs/images/key-g-translucent.jpg) | ![Straightened camera picture before cleaning](docs/images/key-b-compare.jpg) |
+
+### The two web views
+
+`uv run poe serve --preset vr` starts a web page with the live board. The same page
+offers different controls on the camera computer and on other devices.
+
+| | Local view | Streamed view |
+|---|---|---|
+| Opened on | The camera computer | A phone, laptop or headset computer on the same network |
+| Address | `http://localhost:8000` | The address or QR code printed in the terminal |
+| Purpose | Set up and control the camera | Watch the board |
+| Change the camera | Yes, when more than one is connected | No |
+| Camera picture in VR recordings | Yes | No, only the board is sent |
+| Zoom, reading strip, history, details, VR preview | Yes | Yes |
+
+**Local view**, with the camera menu and the details panel (`H`):
+
+![Local web view with the camera menu and details panel](docs/images/web-local.jpg)
+
+**Streamed view**, as seen on another device:
+
+![Streamed web view on another computer](docs/images/web-stream.jpg)
+
+**VR preview** (`V`), which shows the headset room on a normal screen:
+
+![VR preview with the board in the dusk room](docs/images/web-vr-preview.jpg)
+
+On a phone, the **Read** button enlarges one line at a time.
+[Phone view](docs/images/web-phone.jpg) · [Keys of the web page](docs/GUIDE.md#web-page)
+
+*All pictures show a synthetic scene processed by the running application.*
 
 ### In a VR headset
 
@@ -131,7 +188,8 @@ uv run poe check
 uv run poe bench
 ```
 
-`check` runs the test suite with the installed backend and again in pure Python.
+`check` verifies the code style and runs the test suite with the installed backend
+and again in pure Python. `uv run poe format` formats the Python and C++ sources.
 `bench` regenerates the performance and detection reports under `bench/`.
 The results below use synthetic scenes with known corners. A detection counts
 as correct when the largest corner error is under 15 pixels.

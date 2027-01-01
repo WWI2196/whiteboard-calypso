@@ -94,13 +94,11 @@ def test_same_view_sees_a_person_but_not_a_move():
     view = SameView()
     view.remember(frame)
     assert view.same(_person(frame), q)
-    assert not view.same(
-        np.roll(frame, 12, axis=1), q
-    )  # Camera motion changes both the room and board
+    # Camera motion changes both the room and board
+    assert not view.same(np.roll(frame, 12, axis=1), q)
     pushed = frame.copy()
-    pushed[150:600, 312:992] = frame[
-        150:600, 300:980
-    ]  # Translate the board inside a stationary room
+    # Translate the board inside a stationary room
+    pushed[150:600, 312:992] = frame[150:600, 300:980]
     assert not view.same(pushed, q)
 
 
@@ -431,17 +429,13 @@ def test_coloured_writing_beside_the_person_is_let_in_and_a_missed_sleeve_is_not
 
     blank = np.full((640, 960, 3), 225, np.uint8)
     written, clean = blank.copy(), blank.copy()
-    cv2.rectangle(
-        written, (700, 200), (700 + size, 200 + size), (225, 205, 195), -1
-    )  # Touching letter strokes
+    # Touching letter strokes
+    cv2.rectangle(written, (700, 200), (700 + size, 200 + size), (225, 205, 195), -1)
     clean[200 : 200 + size, 700 : 700 + size] = (190, 90, 50)
     mask = np.zeros(blank.shape[:2], bool)
     mask[300:, 60:260] = True  # Model-detected person mask
-    written[420:540, 262:400] = clean[420:540, 262:400] = (
-        190,
-        205,
-        225,
-    )  # Pale sleeve missed by segmentation
+    # Pale sleeve missed by segmentation
+    written[420:540, 262:400] = clean[420:540, 262:400] = (190, 205, 225)
     seen = [np.where(mask[:, :, None], np.uint8(60), img) for img in (clean, written)]
     kept = StableBoard()
     kept.update(blank, blank, now=0)
@@ -521,26 +515,22 @@ def test_a_pushed_board_is_followed_while_half_of_it_is_hidden():
         H = cv2.getPerspectiveTransform(np.float32([[0, 0], [800, 0], [800, 600], [0, 600]]), q)
         return cv2.warpPerspective(board, H, (960, 720), borderValue=(70, 60, 50)), q
 
-    (before, old), (after, new) = (
-        look(0, 0, 0),
-        look(0.04, 0.05, 0.06, 0.03),
-    )  # Add a small camera displacement
+    # Add a small camera displacement
+    (before, old), (after, new) = (look(0, 0, 0), look(0.04, 0.05, 0.06, 0.03))
     assert np.abs(new - old).max() > 15
     person = np.zeros((90, 120), np.uint8)
     person[:, :58] = 1  # Person covers the left half
     after[:, : 58 * 8] = 90
     pushed = PushedBoard()
     pushed.remember(before, old, None)
-    assert (
-        pushed.find(after, person, 1.0) is None
-    )  # Require more than one detection for confirmation
+    # Require more than one detection for confirmation
+    assert pushed.find(after, person, 1.0) is None
     found = pushed.find(after, person, 2.0)
     assert np.abs(found - new).max() < 6
     pushed.remember(before, old, None)
     pushed.find(before, person * 0, 3.0)
-    assert (
-        np.abs(pushed.find(before, person * 0, 4.0) - old).max() < 1
-    )  # Retain the current outline when the pose is unchanged
+    # Retain the current outline when the pose is unchanged
+    assert np.abs(pushed.find(before, person * 0, 4.0) - old).max() < 1
 
 
 def test_corners_hidden_one_after_another_still_give_the_outline():

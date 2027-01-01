@@ -24,9 +24,8 @@ def test_a_recording_has_both_pictures_and_plays_at_the_right_speed(tmp_path):
     cap = cv2.VideoCapture(str(path))
     ok, first = cap.read()
     assert ok and first.shape == (PANEL[1], 2 * PANEL[0], 3)
-    assert (
-        abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25
-    )  # Check the colour of the camera panel
+    # Check the colour of the camera panel
+    assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25
     assert first[360, 640 + PANEL[0]].min() > 235  # Check the brightness of the board panel
     assert 1.1 < cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS) < 2.2
 

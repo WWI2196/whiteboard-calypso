@@ -371,9 +371,8 @@ class PushedBoard:
                 continue
             cv2.circle(score, at, 6, -1, -1)
             end = x0 + at[0] + n, y0 + at[1] + n
-            if (
-                best - score.max() > 0.05 and not hidden[end[1], end[0]]
-            ):  # Reject a match when another location scores nearly as well
+            # Reject a match when another location scores nearly as well
+            if best - score.max() > 0.05 and not hidden[end[1], end[0]]:
                 a.append((x, y))
                 b.append(end)
         return np.float64(a).reshape(-1, 2), np.float64(b).reshape(-1, 2)

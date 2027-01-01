@@ -75,9 +75,8 @@ def _draw(frame, marks: Marks, mouse, idx, fps, msg):
             )
     if q is not None:
         cv2.polylines(vis, [(q * s).astype(np.int32)], True, (0, 220, 255), 1, cv2.LINE_AA)
-    big = (
-        magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None
-    )  # Magnify the corner region four times
+    # Magnify the corner region four times
+    big = magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None
     if big is not None:
         vis[10 : 10 + big.shape[0], vis.shape[1] - 10 - big.shape[1] : vis.shape[1] - 10] = big
     t = idx / fps if fps else 0

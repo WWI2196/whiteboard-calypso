@@ -297,9 +297,8 @@ class Pipeline:
         value = np.float32(solid)
         old = self._soft_mask
         if old is not None and old[0].shape == value.shape and now - old[1] < 0.3:
-            value = np.maximum(
-                value, 0.6 * old[0]
-            )  # Retain the previous outline through a single missed frame
+            # Retain the previous outline through a single missed frame
+            value = np.maximum(value, 0.6 * old[0])
         self._soft_mask = value, now
         value = cv2.GaussianBlur(value, (0, 0), 2)
         return cv2.resize(value, mask.shape[1::-1], interpolation=cv2.INTER_LINEAR) > 0.5

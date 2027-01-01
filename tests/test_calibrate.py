@@ -168,9 +168,8 @@ def test_dlt_recovers_the_camera_from_a_cube():
     assert angle < 0.5
     assert np.allclose(t2, t, atol=1.5)
     Kc, Rc, _, _, _, _, _ = cv2.decomposeProjectionMatrix(dlt_projection_matrix(cube, x))
-    assert np.allclose(
-        np.abs(K2), np.abs(Kc / Kc[2, 2]), rtol=1e-6, atol=1e-6
-    )  # OpenCV leaves K[2,2] = -1
+    # OpenCV leaves K[2,2] = -1
+    assert np.allclose(np.abs(K2), np.abs(Kc / Kc[2, 2]), rtol=1e-6, atol=1e-6)
 
 
 def test_dlt_needs_six_points():

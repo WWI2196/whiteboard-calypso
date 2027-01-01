@@ -202,9 +202,8 @@ class BoardLens:
         if size != self.size:
             self.views, self.K, self.size = [], None, size
         q = np.asarray(corners, np.float64)
-        shape = (q - q.mean(axis=0)) / size[
-            0
-        ]  # Translation alone gives little information about the lens
+        # Translation alone gives little information about the lens
+        shape = (q - q.mean(axis=0)) / size[0]
         if any(np.abs(shape - s).max() < self.SHIFT / 2 for s, _ in self.views):
             return False
         self.views = [*self.views, (shape, q)][-12:]

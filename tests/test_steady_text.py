@@ -60,9 +60,8 @@ def test_new_picture_is_laid_on_the_old_writing(name, share, look):
     )
     back = cv2.perspectiveTransform(cv2.perspectiveTransform(seen, true), matrix)
     off = np.linalg.norm(back - seen, axis=2)
-    assert (
-        np.median(off) < 1.1 and off.max() < 3.5
-    )  # Largest error occurs in the blank area of the 1600 px board
+    # Largest error occurs in the blank area of the 1600 px board
+    assert np.median(off) < 1.1 and off.max() < 3.5
     assert far > 2
 
 
@@ -118,6 +117,5 @@ def test_board_only_follows_an_outline_that_stays_corrected():
     assert not any(seen(*[off, back] * n))
     assert not any(seen(*[small] * 3 * n)) and not any(seen(*[unsure] * 3 * n))
     assert seen(*[off] * n) == [False] * (n - 1) + [True]
-    assert seen(*[unsure] * n, alone=True)[
-        -1
-    ]  # A few visible words suffice when the person mask is empty
+    # A few visible words suffice when the person mask is empty
+    assert seen(*[unsure] * n, alone=True)[-1]

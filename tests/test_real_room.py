@@ -141,13 +141,11 @@ def test_an_outline_along_the_rail_of_a_stand_is_moved_to_the_board():
     img = cv2.GaussianBlur(img, (5, 5), 0)
     along_the_rail = np.float32([[43, 111], [321, 76], [342, 380], [21, 316]])
     found, _ = edges._trim(img, along_the_rail)
-    assert (
-        np.abs(found - board).max() < 10
-    )  # Full-resolution edge refinement reduces the previous 38 px error
+    # Full-resolution edge refinement reduces the previous 38 px error
+    assert np.abs(found - board).max() < 10
     assert edges._trim(img, board) is None
-    cv2.ellipse(
-        img, (200, 340), (70, 110), 0, 0, 360, 50, -1
-    )  # somebody in front of the bottom edge
+    # Somebody in front of the bottom edge
+    cv2.ellipse(img, (200, 340), (70, 110), 0, 0, 360, 50, -1)
     assert edges._trim(img, board) is None
 
 
@@ -223,13 +221,11 @@ def test_corner_left_on_the_stand_is_pulled_in(monkeypatch):
     frame, corners = _room()
     wrong = corners.copy()
     wrong[3] += (-28, 6)
-    monkeypatch.setattr(
-        p._view, "same", lambda *a: True
-    )  # Stub the image comparison to agree with the reference
+    # Stub the image comparison to agree with the reference
+    monkeypatch.setattr(p._view, "same", lambda *a: True)
     p._view.changed = 1
-    det = SimpleNamespace(
-        corners=corners, score=0.9, weak=False
-    )  # A stable pose with residual alignment error
+    # A stable pose with residual alignment error
+    det = SimpleNamespace(corners=corners, score=0.9, weak=False)
 
     def outline(frames=20):
         p._finds.clear()
@@ -276,9 +272,8 @@ def test_shadow_beside_an_arm_is_board_but_a_grey_shirt_is_not(light):
 def test_hard_shadow_of_an_arm_is_not_a_drawing_but_a_drawing_stays():
     """A shadow darker than half of the board must not appear as grey streaks."""
     kept = np.full((542, 687, 3), 250, np.uint8)
-    cv2.rectangle(
-        kept, (450, 60), (560, 170), (40, 40, 40), -1
-    )  # Filled drawing present in the reference sample
+    # Filled drawing present in the reference sample
+    cv2.rectangle(kept, (450, 60), (560, 170), (40, 40, 40), -1)
     board = np.uint8(kept * 0.82)
     board[250:, 200:265] = np.uint8(board[250:, 200:265] * 0.35)
     board = cv2.GaussianBlur(board, (0, 0), 1)

@@ -45,9 +45,8 @@ def lan_ip() -> str:
     """Return the address of this computer on the local network."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(
-            ("10.255.255.255", 1)
-        )  # Connecting a UDP socket selects a route without sending traffic
+        # Connecting a UDP socket selects a route without sending traffic
+        s.connect(("10.255.255.255", 1))
         return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
@@ -128,10 +127,8 @@ class BoardServer:
         self._img: np.ndarray | None = None
         self._seq = 0
         self._meta: dict = {}
-        self._jpeg: tuple[int, dict[int, bytes]] = (
-            0,
-            {},
-        )  # Frame sequence and encoded JPEGs by size
+        # Frame sequence and encoded JPEGs by size
+        self._jpeg: tuple[int, dict[int, bytes]] = (0, {})
         self._camera: np.ndarray | None = None
         self._camera_asked = -1e9  # Last time a viewer requested the camera image
         self._encode_lock = threading.Lock()
@@ -384,9 +381,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         from .camera_id import cameras
 
-        now = (
-            srv.camera if isinstance(srv.camera, int) else None
-        )  # Stream URLs may contain credentials
+        # Stream URLs may contain credentials
+        now = srv.camera if isinstance(srv.camera, int) else None
         self._json({"now": now, "cameras": cameras() if srv.camera is not None else []})
 
     def _frame(self, srv: BoardServer, after: int, small: int = 0):

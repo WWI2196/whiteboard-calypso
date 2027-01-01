@@ -1,4 +1,4 @@
-"""Small, distant surfaces with mixed marker and ballpoint strokes."""
+"""Small, distant boards with both marker and ballpoint strokes."""
 
 import cv2
 import numpy as np
@@ -18,16 +18,19 @@ def test_marker_and_fine_pen_on_the_same_sheet(width, height):
     bold, pen = np.zeros((2, h, w), np.uint8)
     cv2.putText(bold, "Hello", (15, h // 3), 0, w / 440, 255, max(2, w // 90), cv2.LINE_AA)
     cv2.putText(pen, "fine", (w // 3, 4 * h // 5), 0, w / 800, 255, 1, cv2.LINE_AA)
-    paper *= 1 - (bold / 255 * .8 + pen / 255 * .094)[:, :, None]
+    paper *= 1 - (bold / 255 * 0.8 + pen / 255 * 0.094)[:, :, None]
     blurred = cv2.GaussianBlur(paper, (0, 0), 0.85)
     x, y = width // 3, height // 3
     f = np.full((height, width, 3), 116, np.uint8)
-    f[y:y + h, x:x + w] = np.uint8(blurred)
+    f[y : y + h, x : x + w] = np.uint8(blurred)
     p = Pipeline(load("no-markers"))
     p.set_corners([[x, y], [x + w - 1, y], [x + w - 1, y + h - 1], [x, y + h - 1]])
     r = p.process(f, now=0)
     gray = cv2.cvtColor(r.board_view, cv2.COLOR_BGR2GRAY)
-    resize = lambda a: cv2.resize(a, r.size, interpolation=cv2.INTER_LINEAR)
+
+    def resize(a):
+        return cv2.resize(a, r.size, interpolation=cv2.INTER_LINEAR)
+
     assert (gray[resize(bold) > 205] < 120).mean() > 0.95
     assert (gray[resize(pen) > 115] < 170).mean() > 0.70
     outside = cv2.dilate(np.maximum(bold, pen), np.ones((7, 7), np.uint8)) == 0
@@ -54,6 +57,7 @@ def test_camera_size_request_and_negotiated_resolution(monkeypatch, capsys):
 
     class Camera:
         is_live = True
+
         def read(self):
             return np.full((480, 640, 3), 90, np.uint8), 1
 
@@ -65,14 +69,30 @@ def test_camera_size_request_and_negotiated_resolution(monkeypatch, capsys):
         return Camera()
 
     monkeypatch.setattr(capture, "open_source", open_camera)
-    assert cli.main(["run", "--source", "2", "--width", "3840", "--height", "2160",
-                     "--headless", "--max-frames", "1"]) == 0
+    assert (
+        cli.main(
+            [
+                "run",
+                "--source",
+                "2",
+                "--width",
+                "3840",
+                "--height",
+                "2160",
+                "--headless",
+                "--max-frames",
+                "1",
+            ]
+        )
+        == 0
+    )
     assert "Camera delivered 640x480" in capsys.readouterr().out
     assert cli.main(["run", "--width", "-1"]) == 2
 
 
 def test_small_registration_changes_do_not_draw_a_presenter_around_letters():
     from calypso.occlusion import StableBoard
+
     b = np.full((880, 1200, 3), 210, np.uint8)
     cv2.putText(b, "Hello", (90, 220), 0, 5, (25, 25, 25), 19, cv2.LINE_AA)
     sb = StableBoard()
@@ -84,9 +104,11 @@ def test_small_registration_changes_do_not_draw_a_presenter_around_letters():
 
 
 def test_dim_paper_beats_a_bright_gap_in_front_of_the_wall():
-    from calypso.detect import find_board_edges
     from test_real_paper import SHEET, _beige_wall_with_white_sheet
-    # The sheet and wall have the same luminance. A brighter gap between a presenter
+
+    from calypso.detect import find_board_edges
+
+    # The sheet and wall have the same luminance. A brighter gap between a person
     # and nearby furniture can dominate the luminance pass.
     f = _beige_wall_with_white_sheet()
     gap = np.int32([[1394, 520], [1564, 644], [1646, 1071], [1356, 1010]])
@@ -98,7 +120,8 @@ def test_dim_paper_beats_a_bright_gap_in_front_of_the_wall():
 
 def test_another_rectangle_cannot_override_visible_writing(monkeypatch):
     from calypso.detect import Detection
-    from scenes import QUAD_30, render, corner_error
+    from scenes import QUAD_30, corner_error, render
+
     p = Pipeline(load("no-markers"))
     f = render(QUAD_30, markers=False).frame
     for k in range(5):
@@ -107,7 +130,9 @@ def test_another_rectangle_cannot_override_visible_writing(monkeypatch):
     blank = np.full_like(f, 190)
     blank[340:800, 610:1380] = f[340:800, 610:1380]
     false = np.float32([[30, 120], [450, 140], [460, 980], [25, 930]])
-    monkeypatch.setattr(p.finder, 'find', lambda frame, prior: Detection(false, 'edges', score=.95))
+    monkeypatch.setattr(
+        p.finder, "find", lambda frame, prior: Detection(false, "edges", score=0.95)
+    )
     for k in range(8):
         r = p.process(blank, (k + 5) / 30)
     assert corner_error(r.corners, QUAD_30) < 3
@@ -115,6 +140,7 @@ def test_another_rectangle_cannot_override_visible_writing(monkeypatch):
 
 def test_clipped_wall_opening_cannot_start_a_lock():
     from calypso.detect import find_board_edges
+
     f = np.full((1080, 1920, 3), 45, np.uint8)
     gap = np.int32([[1334, 455], [1716, 643], [1699, 1080], [1424, 1038]])
     cv2.fillPoly(f, [gap], (110, 160, 183))

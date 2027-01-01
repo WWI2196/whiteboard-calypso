@@ -1,13 +1,13 @@
-"""Scanner-style box on the camera window and corners moved by hand."""
+"""Board outline in the camera window and manual corner adjustment."""
 
 import numpy as np
 import pytest
-from scenes import QUAD_30, corner_error, render
 
 from calypso.overlay import draw_camera, magnifier
 from calypso.pipeline import FrameResult, Pipeline
 from calypso.scanbox import CornerEditor, ScanBox, guide_box
 from calypso.settings import load
+from scenes import QUAD_30, corner_error, render
 
 SIZE = (1920, 1080)
 
@@ -25,7 +25,8 @@ def test_box_glides_from_the_guide_onto_the_board():
     start = box.update(None, SIZE, 1 / 30)
     assert np.allclose(start, guide_box(SIZE))
     first = box.update(target, SIZE, 1 / 30)
-    assert 5 < corner_error(first, target) < corner_error(start, target)  # Animate toward the new corner positions
+    # Animate toward the new corner positions
+    assert 5 < corner_error(first, target) < corner_error(start, target)
     for _ in range(20):  # 0.7 s at 30 fps
         shown = box.update(target, SIZE, 1 / 30)
     assert corner_error(shown, target) < 1.0
@@ -57,12 +58,12 @@ def test_manual_corners_drive_the_pipeline_until_back_to_auto():
     assert r.status == r.method == "manual" and r.detection is None
     assert np.allclose(r.corners, nudged) and r.board_raw is not None and r.board_view is not None
 
-    wide = np.float32(
-        [[300, 200], [1700, 200], [1700, 600], [300, 600]]
-    )  # The updated outline is wider
+    # The updated outline is wider
+    wide = np.float32([[300, 200], [1700, 200], [1700, 600], [300, 600]])
     pipe.set_corners(wide)
     r2 = pipe.process(sc.frame, now=0.3)
-    assert r2.size[0] / r2.size[1] > 2 * r.size[0] / r.size[1]  # A manual edit changes the board shape
+    # A manual edit changes the board shape
+    assert r2.size[0] / r2.size[1] > 2 * r.size[0] / r.size[1]
 
     pipe.clear_corners()
     for k in range(3):
@@ -99,9 +100,8 @@ def test_camera_view_tints_the_board_and_shows_the_guide_when_searching():
     assert np.array_equal(vis[1000, 100], frame[1000, 100])  # Preserve pixels outside the board
     lost = draw_camera(frame, FrameResult(), {})
     g = guide_box((1920, 1080)).astype(int)
-    assert not np.array_equal(
-        lost[g[0, 1], g[0, 0]], frame[g[0, 1], g[0, 0]]
-    )  # guide bracket drawn
+    # Guide bracket drawn
+    assert not np.array_equal(lost[g[0, 1], g[0, 0]], frame[g[0, 1], g[0, 0]])
 
 
 def test_magnifier_centres_on_the_point():

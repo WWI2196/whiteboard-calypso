@@ -1,4 +1,4 @@
-"""Web viewer server: starts, serves JPEGs with timing headers, long-polls, stops cleanly."""
+"""Web viewer: start, JPEG delivery with timing headers, waiting requests and shutdown."""
 
 import json
 import re
@@ -53,7 +53,7 @@ def test_frame_is_jpeg_with_timing_headers(srv):
 
 
 def test_publish_copies_the_image(srv):
-    """The pipeline changes its buffers in place; a viewer must never see that."""
+    """The pipeline reuses its buffers, so the server must copy the image."""
     img = board(200)
     srv.publish(img)
     img[:] = 0
@@ -120,7 +120,7 @@ def test_stop_is_clean_and_frees_the_port():
 
 
 def test_local_end_to_end_latency(srv):
-    """Publish -> viewer has the JPEG, on this machine (network latency excluded)."""
+    """Delay from publish to a received JPEG on this computer, without a network."""
     lat = []
     for k in range(10):
         t = time.time()
@@ -167,7 +167,7 @@ def test_usb_rehearsal_keeps_viewer_local_and_reports_assigned_port(capsys):
 
 
 def test_viewer_script_parses(tmp_path):
-    """One stray backtick in a shader comment stops the whole viewer."""
+    """The script of the viewer page has valid syntax."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("needs Node.js")
@@ -219,18 +219,22 @@ def test_simulated_head_watches_the_board_and_moves_gently(tmp_path):
         + """
         const step = makeHead(() => [.3, .4], random), poses = [];
         for (let i = 0; i < 30 * 180; i++) { const h = step(i * 1000 / 30, 1.5); poses.push([h.yaw, h.pitch, h.at[2]]); }
-        console.log(JSON.stringify(poses));""", encoding="utf-8")
+        console.log(JSON.stringify(poses));""",
+        encoding="utf-8",
+    )
     done = subprocess.run([node, str(script)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     yaw, pitch, z = np.array(json.loads(done.stdout)).T
-    assert .7 < (np.abs(yaw) < .24).mean() < .99  # Facing roughly towards the board, with occasional side glances
-    assert np.abs(yaw).max() < .5  # Keep the board visible throughout the motion
+    # Facing roughly towards the board, with occasional side glances
+    assert 0.7 < (np.abs(yaw) < 0.24).mean() < 0.99
+    assert np.abs(yaw).max() < 0.5  # Keep the board visible throughout the motion
     assert np.abs(np.diff(yaw)).max() * 30 < 2.0  # Limit angular velocity in radians per second
-    assert np.abs(pitch).max() < .4 and -.75 < z.min() and z.max() < .1
+    assert np.abs(pitch).max() < 0.4 and z.min() > -0.75 and z.max() < 0.1
 
 
 def test_address_of_a_stream_is_not_sent(srv, monkeypatch):
     from calypso import camera_id
+
     monkeypatch.setattr(camera_id, "cameras", lambda: [(0, "Webcam")])
     srv.camera = "rtsp://user:secret@camera/1"
     assert json.loads(get(srv, "/cameras.json").read()) == {"now": None, "cameras": [[0, "Webcam"]]}
@@ -240,7 +244,7 @@ def test_smaller_pictures_for_a_slow_connection(srv):
     noise = np.random.default_rng(0).integers(-6, 7, (300, 400, 3))
     srv.publish(np.uint8(np.clip(board() + noise, 0, 255)))
     full, half, quarter = (get(srv, f"/frame.jpg?after=0&small={k}").read() for k in range(3))
-    assert len(quarter) < len(half) < .6 * len(full)
+    assert len(quarter) < len(half) < 0.6 * len(full)
     assert get(srv, "/frame.jpg?after=0").read() == full
     shapes = [cv2.imdecode(np.frombuffer(j, np.uint8), 1).shape for j in (half, quarter)]
     assert shapes == [(300, 400, 3), (225, 300, 3)]
@@ -267,10 +271,13 @@ def test_page_chooses_the_picture_size_from_the_connection():
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_vr_pointer_ends_where_the_trigger_acts():
     page = (Path(serve.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
-    code = """const shown = {width: 1600, height: 1000}, SCENES = Array(7), done = [];
+    code = (
+        """const shown = {width: 1600, height: 1000}, SCENES = Array(7), done = [];
     const stepHistory = () => done.push('earlier'), setScene = i => done.push(i), goLive = () => done.push('live');
-    """ + page[page.index("function handParts("):page.index("let scene = 0;")] + \
-        page[page.index("const DISTANCES"):page.index("const xrBtn")] + """
+    """
+        + page[page.index("function handParts(") : page.index("let scene = 0;")]
+        + page[page.index("const DISTANCES") : page.index("const xrBtn")]
+        + """
     const at = (x, y, back) => {                 // a controller at the head, pointing at x, y on the board
       const n = Math.hypot(x, y, 1.5), z = [-x / n, -y / n, (back ? -1 : 1) * 1.5 / n];
       return {handedness: 'left', gripSpace: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1], targetRaySpace: [1,0,0,0, 0,1,0,0, ...z,0, 0,0,0,1]};
@@ -281,25 +288,49 @@ def test_vr_pointer_ends_where_the_trigger_acts():
     selectBoard({frame, inputSource: hands[1]}, null); selectBoard({frame, inputSource: hands[0]}, null);
     console.log(JSON.stringify({dots: drawn.map(h => h.dot), to: drawn[0].to, done, crop, mirrored: drawn[0].grip[0],
       reach: Math.max(...drawn[0].parts.flat(2).map(Math.abs))}));"""
-    out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
-    assert out["dots"] == [True, True, False, False]  # Aim at the board, toolbar, surrounding room and behind the viewer
-    assert out["to"] == pytest.approx([.4, .2, -1.5])
+    )
+    out = json.loads(
+        subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout
+    )
+    # Aim at the board, toolbar, surrounding room and behind the viewer
+    assert out["dots"] == [True, True, False, False]
+    assert out["to"] == pytest.approx([0.4, 0.2, -1.5])
     assert out["done"] == [3]  # The toolbar centre selects the fourth room
-    assert out["crop"] == pytest.approx([.55, .1, .4])  # Zoom around the controller hit point
-    assert out["mirrored"] == -1 and out["reach"] < .15  # Render a left hand at life size
+    assert out["crop"] == pytest.approx([0.55, 0.1, 0.4])  # Zoom around the controller hit point
+    assert out["mirrored"] == -1 and out["reach"] < 0.15  # Render a left hand at life size
 
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl to make a certificate")
 def test_a_silent_connection_does_not_block_https(tmp_path):
-    """Browsers open spare connections and send nothing on them."""
+    """A browser connection that sends nothing must not block other viewers."""
     key, cert = str(tmp_path / "key.pem"), str(tmp_path / "cert.pem")
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
-                    "/CN=calypso", "-keyout", key, "-out", cert], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=calypso",
+            "-keyout",
+            key,
+            "-out",
+            cert,
+        ],
+        check=True,
+        capture_output=True,
+    )
     srv = BoardServer("127.0.0.1", 0, certfile=cert, keyfile=key).start()
     try:
         with socket.create_connection(("127.0.0.1", srv.port)):
-            time.sleep(.2)
-            with urllib.request.urlopen(srv.url, timeout=3, context=ssl._create_unverified_context()) as r:
+            time.sleep(0.2)
+            with urllib.request.urlopen(
+                srv.url, timeout=3, context=ssl._create_unverified_context()
+            ) as r:
                 assert r.status == 200
     finally:
         srv.stop()

@@ -1,12 +1,12 @@
-"""Frame sources: live cameras, network streams, video files and still images.
+"""Frame sources: cameras, network streams, video files and still images.
 
-Live sources run in their own thread and always hand out the LATEST frame, so a slow
-processing step never builds up a queue of old frames (the video would lag further and
-further behind). The thread grabs every frame and reconnects after ~2 s without one.
-Adapted from clemuuuu/Whiteboard_scanner's Stream class (MIT, credited).
+A live source runs in its own thread and always returns the latest frame. Slow processing skips
+frames and does not build up a queue, so the delay stays constant. The thread reconnects after about
+two seconds without a frame. It is adapted from the Stream class of clemuuuu/Whiteboard_scanner
+(MIT).
 
-Video files are read frame by frame by default, so a recorded test clip gives the same
-result every run.
+Video files are read frame by frame by default, so a recorded clip gives the same result in every
+run.
 """
 
 from __future__ import annotations
@@ -30,15 +30,15 @@ PERMISSION_HINT = (
 
 
 class LiveCamera:
-    """A camera (or a network stream) that always gives the newest picture.
+    """A camera or network stream that always returns the latest frame.
 
-    It reads in its own thread, at the same time as the processing. A slow computer skips
-    pictures, so no queue builds up and the delay does not grow."""
+    A separate thread reads the frames while the previous one is processed.
+    """
 
     is_live = True
 
     def __init__(self, spec: int | str, width: int = 1920, height: int = 1080, fps: int = 30):
-        """spec: the camera number, or the address of a stream. The thread starts at once."""
+        """Open a camera number or a stream address and start the capture thread."""
         self.spec = spec
         self.size = (width, height)
         self.fps_req = fps
@@ -55,8 +55,9 @@ class LiveCamera:
         self._thread.start()
 
     def _open(self):
-        """Open the camera and ask for the picture size and speed we want."""
+        """Open the camera and request the configured resolution and frame rate."""
         from .camera_id import Device, identify
+
         windows = isinstance(self.spec, int) and platform.system() == "Windows"
         before = identify(self.spec)
         directshow = identify(self.spec, "DSHOW") if windows else None
@@ -76,7 +77,7 @@ class LiveCamera:
         return cap
 
     def _loop(self):
-        """The thread: read pictures for ever and keep only the last one."""
+        """Read frames continuously and keep the latest one."""
         failures, last = 0, time.monotonic()
         while self._running:
             ok = self.cap.grab()
@@ -107,42 +108,47 @@ class LiveCamera:
                     self.fps = 0.9 * self.fps + 0.1 / dt if self.fps else 1.0 / dt
 
     def read(self) -> tuple[np.ndarray | None, int]:
-        """(latest frame, its id). The id only changes when a new frame arrived."""
+        """Return the latest frame and its number. The number changes only with a new frame."""
         with self._lock:
             return self.frame, self.frame_id
 
     def snapshot(self):
-        """Return the identity and generation associated with this exact frame."""
+        """Return the latest frame with the camera identity and connection it belongs to."""
         with self._lock:
             return self.frame, self.frame_id, self.connection
 
     def age(self) -> float:
-        """Seconds since the last picture."""
+        """Return the time since the latest frame in seconds."""
         return time.monotonic() - self.t_frame if self.t_frame else float("inf")
 
     def wait_first(self, timeout: float = 4.0) -> None:
-        """Wait for the first picture. If none comes, close the camera and say what to check."""
+        """Wait for the first frame. Close the camera and raise an error if none arrives."""
         t0 = time.monotonic()
         while time.monotonic() - t0 < timeout:
             if self.frame is not None:
                 return
             time.sleep(0.05)
         self.release()
-        hint = PERMISSION_HINT if platform.system() == "Darwin" else \
-            "No frames from the camera. Check it is connected and not used by another app, " \
+        hint = (
+            PERMISSION_HINT
+            if platform.system() == "Darwin"
+            else "No frames from the camera. Check it is connected and not used by another app, "
             "or try another index with --source 1."
+        )
         raise SystemExit(hint)
 
     def release(self):
-        """Stop the thread and close the camera."""
+        """Stop the capture thread and close the camera."""
         self._running = False
         self._thread.join(timeout=1.0)
         self.cap.release()
 
 
 class VideoFile:
-    """Every frame in order (realtime=False), or paced like a live camera (realtime=True,
-    skipping frames when processing is slower than the video)."""
+    """A recorded clip, read frame by frame or at its original speed.
+
+    With `realtime`, frames are skipped when processing is slower than the video.
+    """
 
     is_live = False
 
@@ -158,7 +164,7 @@ class VideoFile:
         self._t0 = None
 
     def read(self) -> tuple[np.ndarray | None, int]:
-        """The next picture and its number, or (None, -1) at the end."""
+        """Return the next frame and its number, or (None, -1) at the end."""
         if self.realtime:
             now = time.monotonic()
             if self._t0 is None:
@@ -185,7 +191,7 @@ class VideoFile:
 
 
 class StillImage:
-    """One photo, used as if it were a camera."""
+    """A photo that is used in the same way as a camera."""
 
     is_live = False
     fps = 0.0
@@ -198,18 +204,22 @@ class StillImage:
         self.frame_id = 1
 
     def read(self):
-        """Always the same photo."""
+        """Return the photo."""
         return self.img, self.frame_id
 
     def release(self):
-        """Nothing to close."""
+        """Do nothing. A photo holds no resources."""
         pass
 
 
-def open_source(spec: str, width: int = 1920, height: int = 1080, realtime: bool = True,
-                loop: bool = False):
-    """'0' / '1' -> camera index; a path -> image or video; a URL -> stream; 'realsense' or
-    'macbook' -> the camera with that in its name."""
+def open_source(
+    spec: str, width: int = 1920, height: int = 1080, realtime: bool = True, loop: bool = False
+):
+    """Open a frame source from its description.
+
+    A number selects a camera, a path opens an image or a video, and an address opens a stream. Any
+    other text selects the camera whose name contains it, such as "realsense" or "macbook".
+    """
     if spec.isdigit():
         cam = LiveCamera(int(spec), width, height)
         cam.wait_first()
@@ -221,6 +231,7 @@ def open_source(spec: str, width: int = 1920, height: int = 1080, realtime: bool
         return VideoFile(spec, realtime=realtime, loop=loop)
     if "://" not in spec:
         from .camera_id import cameras, find_camera
+
         index = find_camera(spec)
         if index is None:
             names = ", ".join(name for _, name in cameras()) or "none found"

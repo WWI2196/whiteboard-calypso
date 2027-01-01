@@ -1,9 +1,9 @@
 """Camera calibration: lens distortion and the camera matrix K.
 
-`calypso calibrate` shows a printed ChArUco sheet to the camera from several angles,
-solves for K and the distortion with Zhang's method (cv2.calibrateCamera), and saves a
-JSON file. `calypso --calibration cam.json` then undistorts every frame, so straight board
-edges stay straight, and gives the exact K to the aspect and pose estimates.
+`calypso calibrate` collects views of a printed ChArUco sheet, computes K and the distortion with
+Zhang's method (cv2.calibrateCamera) and saves them as JSON. `calypso --calibration cam.json` then
+corrects every frame, which keeps the board edges straight and supplies the exact K for the aspect
+ratio and pose estimates.
 
 ```mermaid
 flowchart LR
@@ -13,8 +13,8 @@ flowchart LR
     JSON --> UND["Undistorter<br/>remap each frame"]
 ```
 
-Flow adapted from OpenCV's calibrate_camera_charuco.cpp sample (Apache-2.0). The DLT
-functions are a check on OpenCV, and work with calibration objects of known 3D shape.
+The procedure is adapted from OpenCV's calibrate_camera_charuco.cpp sample (Apache-2.0). The DLT
+functions verify the OpenCV result and support calibration objects with known 3D geometry.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ FIRST_ID = 10  # Reserve marker IDs 0–3 for the board corners
 
 
 def charuco_board(square: float = 30.0, marker: float = 22.0) -> cv2.aruco.CharucoBoard:
-    """The printed sheet: a chessboard with small markers in the white squares."""
+    """Return the printed target: a chessboard with a marker in every white square."""
     ids = np.arange(FIRST_ID, FIRST_ID + (SQUARES[0] * SQUARES[1]) // 2, dtype=np.int32)
     return cv2.aruco.CharucoBoard(
         SQUARES, square, marker, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), ids
@@ -41,20 +41,27 @@ def charuco_board(square: float = 30.0, marker: float = 22.0) -> cv2.aruco.Charu
 
 
 def make_charuco_sheet(dpi: int = 300, square_mm: float = 30.0) -> np.ndarray:
-    """Printable sheet (A4 landscape fits 7 x 5 squares of 30 mm). Print at 100%."""
+    """Return a printable target. Seven by five squares of 30 mm fit on landscape A4 at 100%."""
     px = int(round(square_mm / 25.4 * dpi))
     board = charuco_board(square_mm, square_mm * 22 / 30)
     img = board.generateImage((SQUARES[0] * px, SQUARES[1] * px), marginSize=0, borderBits=1)
     pad = px // 2
     img = cv2.copyMakeBorder(img, pad, pad + px // 2, pad, pad, cv2.BORDER_CONSTANT, value=255)
-    cv2.putText(img, f"Calypso calibration sheet: {square_mm:g} mm squares, print at 100%",
-                (pad, img.shape[0] - px // 3), cv2.FONT_HERSHEY_SIMPLEX, px / 180, 0, max(1, px // 120))
+    cv2.putText(
+        img,
+        f"Calypso calibration sheet: {square_mm:g} mm squares, print at 100%",
+        (pad, img.shape[0] - px // 3),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        px / 180,
+        0,
+        max(1, px // 120),
+    )
     return img
 
 
 @dataclass
 class Calibration:
-    """What we know about one lens: the camera matrix K and the distortion."""
+    """Calibration of one lens: the camera matrix K and the distortion coefficients."""
 
     K: np.ndarray
     dist: np.ndarray
@@ -63,20 +70,34 @@ class Calibration:
     views: int
 
     def save(self, path: str | Path) -> None:
-        """Write it to a JSON file."""
-        Path(path).write_text(json.dumps({
-            "K": self.K.tolist(), "dist": self.dist.ravel().tolist(), "image_size": list(self.image_size),
-            "rms_px": self.rms, "views": self.views}, indent=2))
+        """Write the calibration to a JSON file."""
+        Path(path).write_text(
+            json.dumps(
+                {
+                    "K": self.K.tolist(),
+                    "dist": self.dist.ravel().tolist(),
+                    "image_size": list(self.image_size),
+                    "rms_px": self.rms,
+                    "views": self.views,
+                },
+                indent=2,
+            )
+        )
 
     @classmethod
-    def load(cls, path: str | Path) -> "Calibration":
-        """Read it from a JSON file."""
+    def load(cls, path: str | Path) -> Calibration:
+        """Read a calibration from a JSON file."""
         d = json.loads(Path(path).read_text())
-        return cls(np.array(d["K"], np.float64), np.array(d["dist"], np.float64),
-                   tuple(d["image_size"]), float(d.get("rms_px", 0.0)), int(d.get("views", 0)))
+        return cls(
+            np.array(d["K"], np.float64),
+            np.array(d["dist"], np.float64),
+            tuple(d["image_size"]),
+            float(d.get("rms_px", 0.0)),
+            int(d.get("views", 0)),
+        )
 
-    def scaled_to(self, size: tuple[int, int]) -> "Calibration":
-        """Same lens at another resolution (same aspect ratio): scale K."""
+    def scaled_to(self, size: tuple[int, int]) -> Calibration:
+        """Return the calibration scaled to another resolution with the same aspect ratio."""
         if tuple(size) == tuple(self.image_size):
             return self
         sx, sy = size[0] / self.image_size[0], size[1] / self.image_size[1]
@@ -91,10 +112,13 @@ class Calibration:
 
 
 class Collector:
-    """Keeps ChArUco views that add something: enough corners and a new position."""
+    """Selection of ChArUco views with enough corners and a new position."""
 
     def __init__(self, min_corners: int = 10, min_shift: float = 0.04):
-        """min_shift: a new view must differ from the others by this share of the picture width."""
+        """Create an empty collection.
+
+        `min_shift` is the required difference between views as a share of the frame width.
+        """
         self.board = charuco_board()
         self.detector = cv2.aruco.CharucoDetector(self.board)
         self.min_corners, self.min_shift = min_corners, min_shift
@@ -104,13 +128,13 @@ class Collector:
         self._centres: list[np.ndarray] = []
 
     def detect(self, frame: np.ndarray):
-        """Find the corners of the chessboard in this picture."""
+        """Detect the chessboard corners in a frame."""
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners, ids, _, _ = self.detector.detectBoard(gray)
         return corners, ids
 
     def add(self, frame: np.ndarray) -> bool:
-        """True if this frame was kept as a calibration view."""
+        """Add a frame if it provides a new view. Return whether it was kept."""
         h, w = frame.shape[:2]
         self.image_size = (w, h)
         corners, ids = self.detect(frame)
@@ -134,17 +158,18 @@ class Collector:
         return True
 
     def undo(self):
-        """Remove the last accepted view and allow that pose to be taken again."""
+        """Remove the last accepted view and allow its pose to be captured again."""
         if self.obj:
             self.obj.pop()
             self.img.pop()
             self._centres.pop()
 
     def calibrate(self) -> Calibration:
-        """Work out K and the lens distortion from all views (Zhang's method, in OpenCV).
+        """Compute K and the lens distortion from all views with Zhang's method.
 
-        We know how large the squares really are and where they are in the pictures. OpenCV finds
-        the lens that explains all views best. rms is the error that is left, in pixels."""
+        The true size of the squares and their image positions are known. OpenCV finds the lens
+        parameters that explain all views best. `rms` is the remaining error in pixels.
+        """
         if len(self.obj) < 4:
             raise ValueError(f"need at least 4 views, have {len(self.obj)}")
         rms, K, dist, _, _ = cv2.calibrateCamera(self.obj, self.img, self.image_size, None, None)
@@ -152,33 +177,33 @@ class Collector:
 
 
 class BoardLens:
-    """Measures the focal length from the board itself, with nothing to print.
+    """Estimation of the focal length from views of the board itself.
 
-    In every view the sides of the board must come out at right angles, and its shape must be
-    the same in all of them. Only one focal length does both. The views have to differ, so this
-    works while the camera or the board is being moved, not from a single position.
-    shortcut: focal length only, a wide lens that bends lines still needs the printed sheet
+    In every view, the sides of the board must meet at right angles and its aspect ratio must be the
+    same. Only one focal length satisfies both conditions. The views must differ, so the estimate
+    requires movement of the camera or the board.
+
+    shortcut: only the focal length is estimated, a lens with visible distortion needs the sheet
     """
 
     VIEWS, SHIFT, AGREE = 5, 0.06, 0.10
 
     def __init__(self, aspect: float | None = None):
-        """aspect: the true width / height of the board, if it is known."""
+        """Create an estimator. `aspect` is the true width-to-height ratio, when it is known."""
         self.aspect = aspect
         self.views: list[np.ndarray] = []
         self.size: tuple[int, int] | None = None
         self.K: np.ndarray | None = None
 
     def add(self, corners: np.ndarray, size: tuple[int, int]) -> bool:
-        """Offer the corners of a steady, fully visible board. True when K was measured."""
+        """Add the corners of a stationary, fully visible board. Return whether K was estimated."""
         if self.K is not None and size == self.size:
             return False
         if size != self.size:
             self.views, self.K, self.size = [], None, size
         q = np.asarray(corners, np.float64)
-        shape = (q - q.mean(axis=0)) / size[
-            0
-        ]  # Translation alone gives little information about the lens
+        # Translation alone gives little information about the lens
+        shape = (q - q.mean(axis=0)) / size[0]
         if any(np.abs(shape - s).max() < self.SHIFT / 2 for s, _ in self.views):
             return False
         self.views = [*self.views, (shape, q)][-12:]
@@ -196,8 +221,7 @@ class BoardLens:
         return True
 
     def _solve(self, quads) -> float | None:
-        """Try 200 focal lengths and take the one that gives right angles and the same shape in all
-        views."""
+        """Test 200 focal lengths and return the one that satisfies both conditions best."""
         w, h = self.size
         unit = np.float32([[0, 0], [1, 0], [1, 1], [0, 1]])
         sides = []
@@ -205,28 +229,30 @@ class BoardLens:
             H = cv2.getPerspectiveTransform(unit, np.float32(q - (w / 2, h / 2))).astype(np.float64)
             sides.append(H[:, :2])
         sides = np.stack(sides)
-        focals = w * np.geomspace(.45, 3., 200)
-        rays = sides[None] / np.stack([focals, focals, np.ones_like(focals)], axis=1)[:, None, :, None]
+        focals = w * np.geomspace(0.45, 3.0, 200)
+        rays = (
+            sides[None] / np.stack([focals, focals, np.ones_like(focals)], axis=1)[:, None, :, None]
+        )
         length = np.linalg.norm(rays, axis=2)
         square = (rays[..., 0] * rays[..., 1]).sum(axis=2) / length.prod(axis=2)
         shape = np.log(length[..., 0] / length[..., 1])
         true = np.log(self.aspect) if self.aspect else np.median(shape, axis=1, keepdims=True)
-        cost = np.minimum(square ** 2 + (shape - true) ** 2, .05).mean(axis=1)
+        cost = np.minimum(square**2 + (shape - true) ** 2, 0.05).mean(axis=1)
         best = int(cost.argmin())
-        if best in (0, len(focals) - 1) or np.sqrt(cost[best]) > .04:
+        if best in (0, len(focals) - 1) or np.sqrt(cost[best]) > 0.04:
             return None
         return float(focals[best])
 
 
 class Undistorter:
-    """Removes lens distortion with a precomputed map (one remap per frame).
+    """Removal of lens distortion with a precomputed map.
 
-    The output keeps the same K, so pixel coordinates mean the same thing before and
-    after, except that straight lines are now straight.
+    The output has the same K, so pixel coordinates keep their meaning while straight lines become
+    straight.
     """
 
     def __init__(self, cal: Calibration, size: tuple[int, int]):
-        """Work out once, for every pixel, where it must come from."""
+        """Compute the source position of every output pixel."""
         self.cal = cal.scaled_to(size)
         self.size = tuple(size)
         self.map1, self.map2 = cv2.initUndistortRectifyMap(
@@ -234,27 +260,34 @@ class Undistorter:
         )
 
     def __call__(self, frame: np.ndarray) -> np.ndarray:
-        """Correct one picture with the prepared map."""
+        """Correct one frame."""
         return cv2.remap(
             frame, self.map1, self.map2, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT
         )
 
     def points(self, pts: np.ndarray) -> np.ndarray:
-        """Raw-frame points (for example hand-marked corners) in undistorted pixels."""
+        """Convert points from the original frame to the corrected frame."""
         p = np.asarray(pts, np.float64).reshape(-1, 1, 2)
-        return cv2.undistortPoints(p, self.cal.K, self.cal.dist, P=self.cal.K).reshape(-1, 2).astype(np.float32)
+        return (
+            cv2.undistortPoints(p, self.cal.K, self.cal.dist, P=self.cal.K)
+            .reshape(-1, 2)
+            .astype(np.float32)
+        )
 
 
 # Calibration from a target with known 3D geometry.
 def dlt_projection_matrix(X: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """3x4 P with x ~ P X from 6+ non-coplanar points: solve A p = 0, |p| = 1, by SVD.
-    Points are normalised first (Hartley), which keeps A well conditioned."""
+    """Compute the 3x4 matrix P with x ~ P X from at least six non-coplanar points.
+
+    A p = 0 with |p| = 1 is solved by SVD. The points are first normalised (Hartley) to keep A well
+    conditioned.
+    """
     X, x = np.asarray(X, np.float64), np.asarray(x, np.float64)
     if len(X) < 6:
         raise ValueError("DLT needs at least 6 points")
 
     def norm(p):
-        """Move the points around zero and scale them, so the equations are solved more exactly."""
+        """Centre and scale the points to improve the numerical accuracy of the solution."""
         c = p.mean(0)
         s = np.sqrt(p.shape[1]) / np.mean(np.linalg.norm(p - c, axis=1))
         T = np.eye(p.shape[1] + 1)
@@ -265,7 +298,7 @@ def dlt_projection_matrix(X: np.ndarray, x: np.ndarray) -> np.ndarray:
     T2, xn = norm(x)
     T3, Xn = norm(X)
     rows = []
-    for (Xw, (u, v, _)) in zip(Xn, xn):
+    for Xw, (u, v, _) in zip(Xn, xn):
         rows.append(np.r_[Xw, 0, 0, 0, 0, -u * Xw])
         rows.append(np.r_[0, 0, 0, 0, Xw, -v * Xw])
     _, _, Vt = np.linalg.svd(np.array(rows))
@@ -274,8 +307,10 @@ def dlt_projection_matrix(X: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 def decompose_projection(P: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """P = K [R | t]: RQ decomposition of the left 3x3 block. Returns K (K[2,2] = 1, positive
-    focal lengths), R (a rotation) and t."""
+    """Decompose P = K [R | t] with an RQ decomposition of the left 3x3 block.
+
+    Return K with K[2, 2] = 1 and positive focal lengths, the rotation R and the translation t.
+    """
     M = P[:, :3]
     # Compute RQ via QR of the row-reversed transpose.
     E = np.flipud(np.eye(3))

@@ -1,10 +1,15 @@
-"""`calypso mark clip.mp4`: click the 4 true board corners on a frame of a recorded clip.
+"""`calypso mark clip.mp4`: mark the four true board corners on a frame of a recorded clip.
 
-Saves to clips/clips.toml as ground truth for bench/runs.py. Click in any order; corners
-are sorted TL, TR, BR, BL. A 4x magnifier follows the mouse.
+The corners are saved in clips/clips.toml as the reference for bench/runs.py. They can be clicked in
+any order. A 4x magnifier follows the mouse.
 
-Keys: left click add | right click or u undo | c clear | , . one frame back / forward |
-      n p one second forward / back | Enter or s save | q or Esc quit
+    left click        add a corner
+    right click, u    remove the last corner
+    c                 remove all corners
+    , and .           one frame back or forward
+    p and n           one second back or forward
+    Enter, s          save
+    q, Esc            quit
 """
 
 from __future__ import annotations
@@ -22,57 +27,83 @@ WINDOW = "Calypso - mark the 4 board corners"
 
 
 class Marks:
-    """Clicked points, stored in full-resolution frame pixels."""
+    """Marked points in full-resolution frame pixels."""
 
     def __init__(self, scale: float = 1.0):
-        """No points yet."""
+        """Create an empty set of points."""
         self.scale = scale  # Display pixels per source frame pixel
         self.points: list[tuple[float, float]] = []
 
     def click(self, x_disp: float, y_disp: float) -> None:
-        """Add a point, up to four."""
+        """Add a point from display coordinates, up to four points."""
         if len(self.points) < 4:
             self.points.append((x_disp / self.scale, y_disp / self.scale))
 
     def undo(self) -> None:
-        """Take the last point away."""
+        """Remove the last point."""
         if self.points:
             self.points.pop()
 
     def corners(self) -> np.ndarray | None:
-        """TL, TR, BR, BL once 4 points are in, else None."""
+        """Return the corners in TL, TR, BR, BL order, or None before all four are marked."""
         return order_corners(np.float32(self.points)) if len(self.points) == 4 else None
 
 
 def _draw(frame, marks: Marks, mouse, idx, fps, msg):
-    """Draw the picture, the clicked corners, a magnifier and the help text."""
+    """Draw the frame, the marked corners, the magnifier and the key list."""
     s = marks.scale
-    vis = cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s != 1 else frame.copy()
+    vis = (
+        cv2.resize(frame, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+        if s != 1
+        else frame.copy()
+    )
     q = marks.corners()
     pts = q if q is not None else np.float32(marks.points)
     for i, (x, y) in enumerate(pts):
         p = (int(x * s), int(y * s))
         cv2.circle(vis, p, 6, (0, 220, 255), 2, cv2.LINE_AA)
         if q is not None:
-            cv2.putText(vis, "TL TR BR BL".split()[i], (p[0] + 8, p[1] - 8), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.7, (0, 220, 255), 2, cv2.LINE_AA)
+            cv2.putText(
+                vis,
+                ["TL", "TR", "BR", "BL"][i],
+                (p[0] + 8, p[1] - 8),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (0, 220, 255),
+                2,
+                cv2.LINE_AA,
+            )
     if q is not None:
         cv2.polylines(vis, [(q * s).astype(np.int32)], True, (0, 220, 255), 1, cv2.LINE_AA)
-    big = magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None  # Magnify the corner region four times
+    # Magnify the corner region four times
+    big = magnifier(frame, mouse[0] / s, mouse[1] / s) if mouse is not None else None
     if big is not None:
         vis[10 : 10 + big.shape[0], vis.shape[1] - 10 - big.shape[1] : vis.shape[1] - 10] = big
     t = idx / fps if fps else 0
-    lines = [f"frame {idx} ({t:.1f} s)  points {len(marks.points)}/4",
-             "click corners | u undo | c clear | , . frame | n p 1 s | Enter save | q quit", msg]
+    lines = [
+        f"frame {idx} ({t:.1f} s)  points {len(marks.points)}/4",
+        "click corners | u undo | c clear | , . frame | n p 1 s | Enter save | q quit",
+        msg,
+    ]
     for i, line in enumerate(lines):
-        cv2.putText(vis, line, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(vis, line, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 1, cv2.LINE_AA)
+        cv2.putText(
+            vis, line, (12, 28 + 26 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4, cv2.LINE_AA
+        )
+        cv2.putText(
+            vis,
+            line,
+            (12, 28 + 26 * i),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
     return vis
 
 
 def run(video: str, toml_path: str, frame: int = 0) -> int:
-    """Show a clip and let the user click the four true corners. bench/runs.py compares the
-    result with them."""
+    """Open a clip and let the user mark its four true corners."""
     cap = cv2.VideoCapture(video)
     if not cap.isOpened():
         print(f"could not open {video}")
@@ -88,13 +119,13 @@ def run(video: str, toml_path: str, frame: int = 0) -> int:
     marks, mouse, msg = None, None, ""
 
     def seek(i):
-        """Go to picture number i."""
+        """Show frame `i`."""
         cap.set(cv2.CAP_PROP_POS_FRAMES, i)
         ok, f = cap.read()
         return f if ok else None
 
     def on_mouse(ev, x, y, flags, _):
-        """Left click adds a point, right click takes one away."""
+        """Add a point with the left button and remove one with the right button."""
         nonlocal mouse
         mouse = (x, y)
         if ev == cv2.EVENT_LBUTTONDOWN:

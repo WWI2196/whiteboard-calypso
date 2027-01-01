@@ -1,10 +1,10 @@
-"""Board finder from printed ArUco markers ("aruco").
+"""Board detection with printed ArUco markers.
 
-Markers from DICT_4X4_50 with IDs 0..3 sit near the TL, TR, BR, BL board corners (print them
-with `calypso markers`). With a BoardModel (the measured board and marker positions) the
-board-to-image homography is fitted to EVERY visible marker corner, so the board is still
-found when a person covers one or two markers. The 4-marker idea comes from
-PicoPlanetDev/whiteboard-recorder (credited); fitting to any subset is ours.
+Markers 0 to 3 of DICT_4X4_50 are placed near the TL, TR, BR and BL corners of the board. They are
+printed with `calypso markers`. With a BoardModel, the homography from board to image is fitted to
+the corners of every visible marker, so the board is found when a person covers one or two markers.
+The use of four corner markers follows PicoPlanetDev/whiteboard-recorder. The fit to any subset of
+the markers was developed for this project.
 """
 
 from __future__ import annotations
@@ -18,10 +18,10 @@ DICTIONARY = cv2.aruco.DICT_4X4_50
 
 
 class MarkerFinder:
-    """Detects markers 0..3. `far=True` accepts much smaller markers (far camera mode)."""
+    """Detector for markers 0 to 3. Far mode accepts much smaller markers."""
 
     def __init__(self, far: bool = False):
-        """Set up the OpenCV marker detector, with exact (subpixel) corners."""
+        """Configure the OpenCV detector with subpixel corner refinement."""
         self.far = far
         params = cv2.aruco.DetectorParameters()
         params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
@@ -31,10 +31,13 @@ class MarkerFinder:
             params.minMarkerPerimeterRate = 0.01
         self._det = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICTIONARY), params)
 
-    def detect(self, gray: np.ndarray, roi: tuple[int, int, int, int] | None = None,
-               upscale: float = 1.0) -> dict[int, np.ndarray]:
-        """Marker id -> 4x2 corners in frame pixels. `roi` (x0, y0, x1, y1) and `upscale`
-        let far mode look closely at the area where the board was last seen."""
+    def detect(
+        self, gray: np.ndarray, roi: tuple[int, int, int, int] | None = None, upscale: float = 1.0
+    ) -> dict[int, np.ndarray]:
+        """Return the corners of every detected marker in frame pixels, by marker ID.
+
+        `roi` (x0, y0, x1, y1) and `upscale` allow far mode to search an enlarged region.
+        """
         x0 = y0 = 0
         img = gray
         if roi is not None:
@@ -52,13 +55,14 @@ class MarkerFinder:
         return out
 
 
-def board_from_markers(found: dict[int, np.ndarray], model: BoardModel | None = None,
-                       min_markers: int = 2) -> tuple[np.ndarray | None, float]:
-    """(corners TL,TR,BR,BL, fit error in px) from detected markers, or (None, inf).
+def board_from_markers(
+    found: dict[int, np.ndarray], model: BoardModel | None = None, min_markers: int = 2
+) -> tuple[np.ndarray | None, float]:
+    """Return the board corners and the fit error in pixels, or (None, inf).
 
-    model=None: needs all 4 markers; returns each marker's outer corner.
-    model given: homography from board units to image fitted to all visible marker corners
-    (RANSAC with 3+ markers), then the real board corners are projected.
+    Without a model, all four markers are required and the outer corner of each is returned. With a
+    model, a homography from board units to the image is fitted to all visible marker corners, with
+    RANSAC for three or more markers. The corners of the physical board are then projected.
     """
     if model is None:
         if len(found) < 4:
@@ -82,8 +86,10 @@ def board_from_markers(found: dict[int, np.ndarray], model: BoardModel | None = 
 
 
 def make_marker_sheet(marker_mm: float = 60.0, dpi: int = 300, ids=(0, 1, 2, 3)) -> np.ndarray:
-    """An A4 page (portrait) with the four corner markers and their labels, ready to print
-    at 100% scale. Cut them out and stick each at its board corner."""
+    """Return a portrait A4 page with the four labelled corner markers.
+
+    Print it at 100% and attach each marker at its corner of the board.
+    """
     px_per_mm = dpi / 25.4
     W, H = int(210 * px_per_mm), int(297 * px_per_mm)
     page = np.full((H, W), 255, np.uint8)
@@ -97,10 +103,23 @@ def make_marker_sheet(marker_mm: float = 60.0, dpi: int = 300, ids=(0, 1, 2, 3))
         x0, y0 = cx - s // 2, cy - s // 2
         if s > min(W / cols, H / rows) - 40:
             raise ValueError("markers too big for 4 per A4 page; the largest is about 100 mm")
-        page[y0:y0 + s, x0:x0 + s] = cv2.aruco.generateImageMarker(d, i, s)
-        cv2.putText(page, labels.get(i, str(i)), (x0, y0 + s + int(8 * px_per_mm)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.9 * dpi / 150, 0, 2)
-    cv2.putText(page, f"Calypso corner markers, DICT_4X4_50, {marker_mm:g} mm. Print at 100%.",
-                (int(10 * px_per_mm), int(12 * px_per_mm)), cv2.FONT_HERSHEY_SIMPLEX,
-                0.6 * dpi / 150, 0, 2)
+        page[y0 : y0 + s, x0 : x0 + s] = cv2.aruco.generateImageMarker(d, i, s)
+        cv2.putText(
+            page,
+            labels.get(i, str(i)),
+            (x0, y0 + s + int(8 * px_per_mm)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.9 * dpi / 150,
+            0,
+            2,
+        )
+    cv2.putText(
+        page,
+        f"Calypso corner markers, DICT_4X4_50, {marker_mm:g} mm. Print at 100%.",
+        (int(10 * px_per_mm), int(12 * px_per_mm)),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.6 * dpi / 150,
+        0,
+        2,
+    )
     return page

@@ -70,9 +70,20 @@ and changes the background. The grip returns to the live board.
 - **History** shows the saved boards and downloads them as a PDF.
 - **Read** enlarges one line of writing.
 - The look menu (Natural, Vivid, Warm, Dark) changes only your own view.
-- On the camera computer itself, `localhost:8000` also has a menu to change the camera.
+- On the camera computer itself, `localhost:8000` also has a menu to change the camera, and
+  VR recordings can include the camera picture. Other devices receive only the board.
 - A slow connection gets smaller pictures by itself, so the view stays live.
 - `/stream.mjpg` gives the board to other programs, for example VLC or OBS.
+
+| Key | Action |
+|---|---|
+| `+` `-` `0` | zoom in, zoom out, fit the board |
+| `d` | open the reading strip; `,` and `.` change the line, the arrow keys move the area |
+| `[` and `]` | earlier and later saved boards |
+| `h` | details |
+| `k` | next look |
+| `v` | VR preview; there, `n` changes the room and `r` records a video |
+| Esc | close |
 
 There is no login. Use a network you trust.
 
@@ -120,7 +131,7 @@ With these sizes, two visible markers are enough.
 | `m` | search with markers, edges or both |
 | `f` | far mode |
 | `b` | compare the camera picture with the clean board |
-| `d` | enlarge one line of writing |
+| `d` | enlarge one line of writing; `,` and `.` change the line, `-` and `+` the zoom |
 | `h` | details and keys |
 | `l` | lens calibration |
 | `v` | record the camera and the clean board as a video, in the Movies or Videos folder |
@@ -161,11 +172,6 @@ uv run poe export --source lecture.mp4 --pdf lecture.pdf
 3. `uv run poe runs` tests all clips and writes `bench/runs.md`.
 
 `uv run poe runs-demo` does the same with three drawn clips.
-
-## Docker
-
-`docker compose up --build` starts a small version on `http://localhost:8000`. It uses the camera of the
-browser and has no VR room.
 
 ## Problems
 

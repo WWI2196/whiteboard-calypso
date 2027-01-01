@@ -1,16 +1,16 @@
-"""Marker-free recovery, protected board memory and faint marker legibility."""
+"""Recovery without markers, protection of the kept board and legibility of faint strokes."""
 
 import cv2
 import numpy as np
 import pytest
-from scenes import QUAD_30, QUAD_55, corner_error, render
 
 from calypso.enhance import Cleaner
 from calypso.geometry import order_corners
 from calypso.occlusion import StableBoard
 from calypso.pipeline import Pipeline
-from scenes import load_strong as load
 from calypso.track import CameraMonitor, Tracker
+from scenes import QUAD_30, QUAD_55, corner_error, render
+from scenes import load_strong as load
 
 Q = np.float32(QUAD_30) / 2
 
@@ -38,7 +38,7 @@ def test_covered_edge_cannot_win_by_waiting():
         assert corner_error(r.corners, Q) < 2
         kept = pipe.stable.board
         assert np.array_equal(kept[:, :145], clean[:, :145])  # Covered region stays unlearned
-        assert cv2.absdiff(kept, clean).mean() < .05  # Refresh the uncovered region only
+        assert cv2.absdiff(kept, clean).mean() < 0.05  # Refresh the uncovered region only
     assert pipe.tracker.locks == 1
 
 
@@ -146,6 +146,7 @@ def test_half_turn_when_the_border_is_symmetric():
 
 def test_ghost_has_no_coloured_contour_and_the_frame_is_outside_the_scan():
     from calypso.overlay import frame_board
+
     p, frame, _ = locked()
     cv2.ellipse(frame, (500, 420), (70, 165), 0, 0, 360, (60, 60, 60), -1)
     for i in range(12):
@@ -177,13 +178,18 @@ def test_segmented_person_on_first_frame_is_not_saved():
 
 def test_distant_board_angle_and_dimensions_do_not_jump_with_corner_noise(monkeypatch):
     from calypso.detect import Detection
+
     p = Pipeline(load("no-markers"))
     p.shape.long_side = 640
     rng = np.random.default_rng(12)
     f = scene(Q)
+
     def find(frame, prior):
-        noisy = np.float32([[446, 306], [587, 296], [597, 395], [439, 402]]) + rng.normal(0, 0.8, Q.shape)
-        return Detection(noisy.astype(np.float32), "edges", score=1.)
+        noisy = np.float32([[446, 306], [587, 296], [597, 395], [439, 402]]) + rng.normal(
+            0, 0.8, Q.shape
+        )
+        return Detection(noisy.astype(np.float32), "edges", score=1.0)
+
     monkeypatch.setattr(p.finder, "find", find)
     sizes = set()
     angles = []
@@ -217,7 +223,9 @@ def test_stationary_ink_keeps_scan_live_when_the_paper_edges_flicker(monkeypatch
     cv2.line(frame, (355, 184), (380, 184), (30, 30, 30), 2)
     for i in range(10):
         noisy = q + np.float32([[21, 11], [-6, 19], [12, 16], [-20, 9]]) * (1 + i % 2)
-        monkeypatch.setattr(p.finder, "find", lambda f, prior: Detection(noisy, "edges", score=.9))
+        monkeypatch.setattr(
+            p.finder, "find", lambda f, prior, q=noisy: Detection(q, "edges", score=0.9)
+        )
         r = p.process(frame, now=1 + i / 8)
         assert r.status == "tracking" and r.board_raw is not None
         assert corner_error(r.corners, q) < 1
@@ -228,7 +236,7 @@ def test_first_lock_on_faint_paper_with_intermittent_noisy_edges():
     tracker = Tracker()
     q = np.float32([[430, 220], [715, 198], [723, 390], [425, 426]])
     errors = np.float32([[19, -10], [-8, 0], [1, 8], [-22, -3]])
-    for scale in [1., -1., None, .8, -1.1, None, 0.]:
+    for scale in [1.0, -1.0, None, 0.8, -1.1, None, 0.0]:
         state = tracker.update(None if scale is None else q + errors * scale, visible_ink=True)
     assert state == "locked"
     assert corner_error(tracker.corners, q) < 2
@@ -248,11 +256,12 @@ def test_blank_sheet_waits_for_precise_edges_before_using_its_first_warp(monkeyp
     q = np.float32([[430, 220], [715, 198], [723, 390], [425, 426]])
     errors = np.float32([[19, -10], [-8, 0], [1, 8], [-22, -3]])
     frame = np.full((540, 960, 3), 160, np.uint8)
+    det = None
+    monkeypatch.setattr(p.finder, "find", lambda f, prior: det)
     for i in range(7):
-        det = Detection(q + errors * (-1)**i, "edges", score=.9)
-        monkeypatch.setattr(p.finder, "find", lambda f, prior: det)
+        det = Detection(q + errors * (-1) ** i, "edges", score=0.9)
         assert p.process(frame, now=i / 30).status == "lost"
     for i in range(3):
-        det = Detection(q, "edges", score=.9)
+        det = Detection(q, "edges", score=0.9)
         r = p.process(frame, now=1 + i / 30)
     assert r.status == "locked"

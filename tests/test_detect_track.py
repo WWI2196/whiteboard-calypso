@@ -1,8 +1,11 @@
-"""Board finding and tracking on synthetic scenes with known corners."""
+"""Board detection and tracking on rendered scenes with known corners."""
 
 import cv2
 import numpy as np
 import pytest
+
+from calypso.detect import BoardFinder, find_board_edges
+from calypso.track import CameraMonitor, Tracker
 from scenes import (
     MODEL,
     PERSON_CORNER,
@@ -13,9 +16,6 @@ from scenes import (
     corner_error,
     render,
 )
-
-from calypso.detect import BoardFinder, find_board_edges
-from calypso.track import CameraMonitor, Tracker
 
 CASES = {
     "30deg": dict(corners=QUAD_30),
@@ -52,10 +52,15 @@ def test_auto_uses_markers_then_edges():
 
 @pytest.mark.parametrize("width_px", [500, 300, 190])
 def test_far_mode_small_boards(width_px):
-    """A board only 1-8% of the frame: normal mode misses it, far mode finds it."""
+    """Far mode finds boards of 1% to 8% of the frame that normal mode misses."""
     cx, cy = 900, 520
     hw, hh = width_px / 2 * np.cos(np.radians(30)), width_px * 0.75 / 2
-    quad = [[cx - hw, cy - hh + 10], [cx + hw, cy - hh - 10], [cx + hw, cy + hh + 10], [cx - hw, cy + hh - 10]]
+    quad = [
+        [cx - hw, cy - hh + 10],
+        [cx + hw, cy - hh - 10],
+        [cx + hw, cy + hh + 10],
+        [cx - hw, cy + hh - 10],
+    ]
     sc = render(quad, markers=False, blur=0.8, seed=width_px)
     assert BoardFinder("edges").find(sc.frame) is None or width_px >= 300
     det = BoardFinder("edges", far=True).find(sc.frame)
@@ -63,8 +68,10 @@ def test_far_mode_small_boards(width_px):
 
 
 def test_far_mode_roi_finds_tiny_markers():
-    """Markers ~14 px wide (6 cm markers about 9 m away): far mode merges a full-frame
-    search with a closer look around the board's last known position."""
+    """Far mode combines a full search with an enlarged search near the last position.
+
+    The markers are about 14 px wide, which corresponds to 6 cm markers at 9 m.
+    """
     c = camera_corners(25, 8, distance_cm=900)
     sc = render(c, seed=3, blur=0.8)
     f = BoardFinder("aruco", MODEL, far=True)
@@ -99,20 +106,30 @@ def test_camera_monitor_detects_bump():
 
 
 def test_person_close_to_the_camera_is_not_a_camera_bump():
-    """Found live: a person near the camera, already in view at start-up, over a plain wall,
-    read as a camera bump (222 false resets in one session). The board staying put shows
-    the camera did not move."""
+    """A person near the camera in front of a plain wall must not be reported as a camera movement.
+
+    The stationary board shows that the camera did not move. Regression: 222 false resets in one
+    session.
+    """
     from calypso.pipeline import Pipeline
     from calypso.settings import load
 
-    sheet = np.float32(
-        [[150, 380], [560, 420], [540, 700], [130, 660]]
-    )  # little texture to lock on
+    # Little texture to lock on
+    sheet = np.float32([[150, 380], [560, 420], [540, 700], [130, 660]])
     pipe = Pipeline(load("no-markers").validate())
     for k in range(60):
         cx = 1700 - min(k, 30) * 20  # walks in, then stands still for 1 s
-        r = pipe.process(render(sheet, wall=170, markers=False, seed=100 + k, glare=False,
-                                people=[(cx, 800, 450, 600)]).frame, now=k / 30)
+        r = pipe.process(
+            render(
+                sheet,
+                wall=170,
+                markers=False,
+                seed=100 + k,
+                glare=False,
+                people=[(cx, 800, 450, 600)],
+            ).frame,
+            now=k / 30,
+        )
         assert "camera moved: re-locking" not in r.warnings, k
     assert pipe.tracker.locks == 1 and corner_error(r.corners, sheet) < 5
 
@@ -120,6 +137,7 @@ def test_person_close_to_the_camera_is_not_a_camera_bump():
 def test_pipeline_relocks_after_a_real_bump():
     from calypso.pipeline import Pipeline
     from calypso.settings import load
+
     pipe = Pipeline(load("no-markers").validate())
     for k in range(5):
         pipe.process(render(QUAD_30, markers=False, seed=k, glare=False).frame, now=k / 30)
@@ -135,16 +153,27 @@ def test_camera_monitor_still_sees_a_turned_camera():
     base = render(QUAD_30, markers=False, seed=1, glare=False).frame
     M = cv2.getRotationMatrix2D((960, 540), 1.5, 1.02)
     M[:, 2] += (40, -25)
-    bumped = np.clip(cv2.warpAffine(render(QUAD_30, markers=False, seed=7, glare=False).frame, M,
-                                    (1920, 1080), borderMode=cv2.BORDER_REFLECT) * 0.9, 0, 255).astype(np.uint8)
+    bumped = np.clip(
+        cv2.warpAffine(
+            render(QUAD_30, markers=False, seed=7, glare=False).frame,
+            M,
+            (1920, 1080),
+            borderMode=cv2.BORDER_REFLECT,
+        )
+        * 0.9,
+        0,
+        255,
+    ).astype(np.uint8)
     m = CameraMonitor(every=1)
     m.check(base)
     assert [m.check(bumped) for _ in range(5)][-1] == "moved"
 
 
 def test_first_lock_waits_for_agreeing_detections():
-    """Found live: a camera that had just opened gave one bad quad, the tracker locked on it,
-    and the fixed-camera rule then held it as 'occluded' for good."""
+    """One wrong detection after the camera opens must not create a lock.
+
+    Regression: the rule for stationary cameras then kept the wrong outline as "occluded".
+    """
     t = Tracker()
     bad = np.float32(QUAD_30) + [[0, 0], [60, 0], [90, 40], [0, 0]]
     t.update(bad)
@@ -153,9 +182,10 @@ def test_first_lock_waits_for_agreeing_detections():
 
 
 def test_wrong_big_lock_gives_way_to_a_still_smaller_board():
-    """Found live: the box locked onto a patch of wall around the paper, then held it for good,
-    since a smaller board reads as a person covering it. A smaller board that stays still for
-    seconds is the real one; a person's outline moves."""
+    """A smaller board that stays stationary for seconds replaces a lock on the surrounding wall.
+
+    The outline of a person moves, so it does not replace the lock.
+    """
     t = Tracker()
     paper = np.float32(QUAD_30)
     c = paper.mean(axis=0)
@@ -171,8 +201,7 @@ def test_wrong_big_lock_gives_way_to_a_still_smaller_board():
 
 
 def test_tracker_ignores_a_person_hiding_a_side():
-    """The edge finder may take a person's outline as the board edge (board looks smaller).
-    With a fixed camera the tracker keeps the real corners instead of re-locking."""
+    """An outline that follows a person must not replace the corners with a stationary camera."""
     t = Tracker()
     base = np.float32(QUAD_30)
     for _ in range(Tracker.ACQUIRE):
@@ -191,6 +220,7 @@ def test_tracker_ignores_a_person_hiding_a_side():
 def test_pipeline_keeps_board_when_person_hides_left_edge():
     from calypso.pipeline import Pipeline
     from calypso.settings import load
+
     pipe = Pipeline(load("no-markers"))
     first = render(QUAD_30, markers=False)
     for k in range(Tracker.ACQUIRE):  # Establish the lock before introducing foreground

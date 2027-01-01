@@ -1,3 +1,5 @@
+"""Shared pytest configuration."""
+
 import sys
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Optical clues for the operator. These are observations, not an OCR score."""
+"""Image quality indicators for the operator. They are measurements, not a legibility score."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from .geometry import shrink
 
 @dataclass(frozen=True)
 class BoardQuality:
-    """How well the camera sees the board. Shown in the info panel."""
+    """Quality of the camera's view of the board, shown in the details panel."""
 
     width: int
     height: int
@@ -23,15 +23,15 @@ class BoardQuality:
 
     @property
     def focus(self):
-        """Are the pen strokes sharp? Judged by how steep their edges are."""
+        """Rate the sharpness of the pen strokes from the steepness of their edges."""
         if self.edge is None:
             return "No clear strokes"
-        return "Soft" if self.edge < .23 else "Defined"
+        return "Soft" if self.edge < 0.23 else "Defined"
 
     @property
     def hint(self):
-        """The most useful advice for the user now."""
-        if self.glare > .025:
+        """Return the most useful advice for the current view."""
+        if self.glare > 0.025:
             return "Reduce the reflection or change the light angle"
         if self.light >= 252:
             return "Check exposure for washed-out strokes"
@@ -49,47 +49,56 @@ class BoardQuality:
 
     @property
     def limited(self):
-        """Is the board too small in the picture for fine writing?"""
+        """Return whether the board covers too few camera pixels for fine writing."""
         return min(self.width, self.height) < 320
 
     def summary(self):
-        """One line of text for the camera window."""
+        """Return the measurements as one line for the camera window."""
         return (
             f"{self.width}x{self.height} px    Focus  {self.focus}    "
             f"Light  {self.light}/255    Glare  {self.glare:.1%}"
         )
 
     def public(self):
-        """The same values for the web page."""
-        return dict(width=self.width, height=self.height, focus=self.focus,
-                    light=self.light, glare=round(self.glare, 4), angle=self.angle,
-                    limited=self.limited, hint=self.hint)
+        """Return the measurements as a dictionary for the web page."""
+        return dict(
+            width=self.width,
+            height=self.height,
+            focus=self.focus,
+            light=self.light,
+            glare=round(self.glare, 4),
+            angle=self.angle,
+            limited=self.limited,
+            hint=self.hint,
+        )
 
 
 def measure(board, corners, angle=None):
-    """Estimate detail from the shorter opposite edges in camera pixels.
+    """Measure resolution, focus, light and glare of the visible board.
 
-    Use normalised edge contrast at a bounded resolution. Do not assign a
-    focus reading when there is too little ink or only low-level noise.
+    Resolution comes from the shorter of each pair of opposite sides, in camera pixels. Focus is
+    left unrated when there is too little ink or only low-level noise.
     """
     sides = np.linalg.norm(corners - np.roll(corners, 1, axis=0), axis=1)
     width, height = round(float(min(sides[1::2]))), round(float(min(sides[::2])))
     h, w = board.shape[:2]
     # Evaluate focus at or below the camera's resolution. Warping can enlarge
     # the image without adding detail.
-    scale = min(1., width / w, height / h, 640 / max(h, w))
+    scale = min(1.0, width / w, height / h, 640 / max(h, w))
     size = (max(16, round(w * scale)), max(16, round(h * scale)))
     raw = shrink(board, size)
     gray = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)[2:-2, 2:-2].astype(np.float32)
-    gray = cv2.GaussianBlur(gray, (3, 3), .65)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0.65)
     light = int(np.median(gray[::3, ::3]))
     glare = float(np.mean(gray >= max(245, light + 18)))
-    local = cv2.dilate(gray, np.ones((13, 13), np.uint8)) - cv2.erode(gray, np.ones((13, 13), np.uint8))
-    strong = local > max(25, .28 * light)
+    local = cv2.dilate(gray, np.ones((13, 13), np.uint8)) - cv2.erode(
+        gray, np.ones((13, 13), np.uint8)
+    )
+    strong = local > max(25, 0.28 * light)
     edge = None
     if np.count_nonzero(strong) > 80:
-        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, scale=.125)
-        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, scale=.125)
+        gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, scale=0.125)
+        gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, scale=0.125)
         gradient = cv2.magnitude(gx, gy)
         edge = float(np.percentile(gradient[strong] / local[strong], 96))
     return BoardQuality(

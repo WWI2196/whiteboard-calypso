@@ -1,4 +1,4 @@
-"""Checks for camera guidance, distant writing, presenter protection and history."""
+"""Camera guidance, distant writing, protection of the person region and history."""
 
 import cv2
 import numpy as np
@@ -14,19 +14,19 @@ CORNERS = np.float32([[0, 0], [310, 0], [310, 210], [0, 210]])
 
 def test_dim_pen_preserves_strokes_and_gaps():
     ink = np.zeros((210, 310), np.uint8)
-    cv2.putText(ink, "Fine 806", (55, 145), 0, .42, 255, 1, cv2.LINE_AA)
+    cv2.putText(ink, "Fine 806", (55, 145), 0, 0.42, 255, 1, cv2.LINE_AA)
     paper = np.full_like(ink, 100)
     cv2.putText(paper, "Test", (65, 69), 0, 1.3, 12, 4)
-    x = cv2.GaussianBlur(paper - ink * (5 / 255), (0, 0), .9)
-    x += np.random.default_rng(32).normal(0, .2, x.shape)
+    x = cv2.GaussianBlur(paper - ink * (5 / 255), (0, 0), 0.9)
+    x += np.random.default_rng(32).normal(0, 0.2, x.shape)
     image = cv2.cvtColor(np.float32(x), cv2.COLOR_GRAY2BGR)
     scan = Cleaner("scan")
     scan.quality = measure(image, CORNERS)
     out = scan.scan_small(image, (310, 210))[:, :, 0]
     gaps = (ink < 10) & (cv2.dilate(ink, np.ones((3, 3), np.uint8)) > 200)
-    assert (out[ink > 160] < 170).mean() > .75
-    assert (out[gaps] > 160).mean() > .9
-    assert (out[160:] < 210).mean() < .001
+    assert (out[ink > 160] < 170).mean() > 0.75
+    assert (out[gaps] > 160).mean() > 0.9
+    assert (out[160:] < 210).mean() < 0.001
     assert scan.quality.limited and "light" in scan.quality.hint
 
 
@@ -39,16 +39,16 @@ def test_setup_readings_use_sensor_scale_and_detect_clipping_and_blur():
     assert "squarely" in measure(image, CORNERS, 66).hint
     image[105:170, 140:260] = 255
     q = measure(cv2.resize(image, (1240, 840)), CORNERS, 35)
-    assert q.glare > .08 and "reflection" in q.hint
+    assert q.glare > 0.08 and "reflection" in q.hint
     assert q.width == 310 and q.height == 210 and q.public()["angle"] == 35
 
 
 def test_person_confidence_requires_connected_core():
     image = np.full((120, 200, 3), 195, np.uint8)
     prob = np.zeros(image.shape[:2], np.float32)
-    prob[20:120, 30:90] = .94
-    prob[50:75, 90:135] = .4
-    prob[35:65, 150:180] = .4
+    prob[20:120, 30:90] = 0.94
+    prob[50:75, 90:135] = 0.4
+    prob[35:65, 150:180] = 0.4
     image[prob > 0] = 80
     mask = refine_person(prob, image)
     assert mask[63, 122] and not mask[50, 160]
@@ -97,7 +97,9 @@ def test_pause_saves_new_writing_once_after_person_leaves():
 
 def test_previews_and_pdf_do_not_displace_saved_pages(tmp_path):
     from types import SimpleNamespace
+
     from calypso.cli import _export_pdf
+
     h = History(max_items=1)
     page = np.full((400, 640, 3), 255, np.uint8)
     snap = h.add(page)

@@ -1,4 +1,4 @@
-"""A white sheet on a beige wall: problems seen with a real camera, rebuilt as synthetic scenes."""
+"""A white sheet on a beige wall, based on observations with a real camera."""
 
 import cv2
 import numpy as np
@@ -8,13 +8,12 @@ from calypso.enhance import Cleaner
 from calypso.track import Tracker
 from scenes import QUAD_30, corner_error
 
-SHEET = np.float32(
-    [[820, 725], [1125, 718], [1139, 926], [812, 930]]
-)  # 3% of the frame, as measured
+# 3% of the frame, as measured
+SHEET = np.float32([[820, 725], [1125, 718], [1139, 926], [812, 930]])
 
 
 def _beige_wall_with_white_sheet(seed=0):
-    """Warm light: the beige wall is as bright in grey as the white sheet, only more coloured."""
+    """Render a beige wall that is as bright as the white sheet but more coloured."""
     rng = np.random.default_rng(seed)
     frame = np.empty((1080, 1920, 3), np.float32)
     frame[:] = (92, 134, 171)  # wall, grey ~140
@@ -34,7 +33,7 @@ def test_white_sheet_on_a_wall_of_the_same_grey_is_found():
 
 
 def test_small_refinements_do_not_start_a_new_lock():
-    """Jitter of a few px used to relock every 5 frames (33 locks in 15 s), wiping the kept board."""
+    """Jitter of a few pixels must not create new locks, which would discard the kept board."""
     rng = np.random.default_rng(0)
     t = Tracker()
     for _ in range(Tracker.ACQUIRE):
@@ -59,7 +58,10 @@ def _faint_board(contrast=14, seed=0):
 
 def test_faint_style_keeps_pencil_writing_and_a_white_board():
     board, ink = _faint_board()
-    dark = lambda img: cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) < 160
+
+    def dark(img):
+        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) < 160
+
     faint, colour = dark(Cleaner("faint")(board)), dark(Cleaner("colour")(board))
     assert faint[ink].mean() > 0.6 > colour[ink].mean()  # Retain most stroke pixels
     assert faint[~ink].mean() < 0.01  # Preserve a white background
@@ -70,8 +72,7 @@ def test_faint_style_keeps_pencil_writing_and_a_white_board():
 
 
 def _lamp_pool_around_a_bluish_sheet(seed=0):
-    """Found live: a lamp lit the wall around the sheet to near-white, as bright and as pale as
-    the paper. Only the tint differs: the camera's white balance made the paper bluish."""
+    """Render a lit wall that matches the sheet in brightness and differs only in tint."""
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:1080, 0:1920].astype(np.float32)
     c = SHEET.mean(axis=0)
@@ -79,9 +80,8 @@ def _lamp_pool_around_a_bluish_sheet(seed=0):
     wall = np.float32((70, 105, 135)) * (1 - pool) + np.float32((205, 218, 228)) * pool
     sheet = np.zeros((1080, 1920), np.uint8)
     cv2.fillPoly(sheet, [SHEET.astype(np.int32)], 255)
-    frame = np.where(
-        sheet[..., None] > 0, np.float32((228, 214, 205)), wall
-    )  # Same luminance with a blue tint
+    # Same luminance with a blue tint
+    frame = np.where(sheet[..., None] > 0, np.float32((228, 214, 205)), wall)
     frame = cv2.GaussianBlur(frame, (0, 0), 2.0) + rng.normal(0, 3, frame.shape)
     return np.clip(frame, 0, 255).astype(np.uint8)
 
@@ -93,11 +93,11 @@ def test_sheet_inside_a_pool_of_lamplight_is_found_not_the_pool():
 
 
 def test_wall_at_the_board_edge_is_not_shown_as_writing():
-    """Found live: corners a few px outside the sheet let a strip of wall into the board
-    image, and the cleaner drew it as a coloured line round the edge."""
+    """A strip of wall inside the outline must not appear as a coloured line."""
     from calypso.pipeline import Pipeline
     from scenes import load_strong as load
     from scenes import render
+
     sc = render(QUAD_30, markers=False, glare=False, seed=2)
     c = np.float32(sc.corners)
     wide = c + 4 * np.sign(c - c.mean(axis=0))  # 4 px outside each corner

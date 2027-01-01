@@ -1,4 +1,4 @@
-"""Recording from the camera window."""
+"""Video recording from the camera window."""
 
 import time
 
@@ -11,17 +11,21 @@ from calypso.recorder import PANEL, Recorder, side_by_side, videos_folder
 
 
 def test_a_recording_has_both_pictures_and_plays_at_the_right_speed(tmp_path):
-    camera, board = np.full((1080, 1920, 3), (200, 60, 60), np.uint8), np.full((1000, 1600, 3), 250, np.uint8)
+    camera, board = (
+        np.full((1080, 1920, 3), (200, 60, 60), np.uint8),
+        np.full((1000, 1600, 3), 250, np.uint8),
+    )
     rec = Recorder(tmp_path / "new folder")
     t0 = time.monotonic()
     while time.monotonic() - t0 < 1.5:  # Simulate capture at 10 fps
         rec.add(camera, None, board)
-        time.sleep(.1)
+        time.sleep(0.1)
     path = rec.stop()
     cap = cv2.VideoCapture(str(path))
     ok, first = cap.read()
     assert ok and first.shape == (PANEL[1], 2 * PANEL[0], 3)
-    assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25  # Check the colour of the camera panel
+    # Check the colour of the camera panel
+    assert abs(first[360, 640].astype(int) - (200, 60, 60)).max() < 25
     assert first[360, 640 + PANEL[0]].min() > 235  # Check the brightness of the board panel
     assert 1.1 < cap.get(cv2.CAP_PROP_FRAME_COUNT) / cap.get(cv2.CAP_PROP_FPS) < 2.2
 
@@ -53,15 +57,23 @@ def test_the_record_button_shows_the_time_and_does_not_overlap_settings():
     changed = np.flatnonzero(cv2.absdiff(idle, on).max(axis=(0, 2)))
     k = 1920 / 940
     # The widest recording label must fit before the Settings button.
-    assert changed.size and changed[0] >= RECORD_AT[0] * k and changed[-1] <= SETTINGS_AT[0] * k + 10
+    assert (
+        changed.size and changed[0] >= RECORD_AT[0] * k and changed[-1] <= SETTINGS_AT[0] * k + 10
+    )
 
 
 def test_shrinking_gives_the_same_picture_for_every_camera_size():
     from calypso.geometry import shrink
+
     noise = np.random.default_rng(1).integers(0, 255, (1440, 1920, 3), np.uint8)
     scene = cv2.GaussianBlur(noise, (0, 0), 6)
     cv2.rectangle(scene, (400, 300), (1500, 1100), (240, 240, 240), 9)
     for w, h in ((1920, 1080), (1760, 1328), (1280, 720), (640, 480), (333, 251)):
         frame = cv2.resize(scene, (w, h))
         size = (320, round(320 * h / w))
-        assert cv2.absdiff(shrink(frame, size), cv2.resize(frame, size, interpolation=cv2.INTER_AREA)).mean() < 2.5
+        assert (
+            cv2.absdiff(
+                shrink(frame, size), cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+            ).mean()
+            < 2.5
+        )

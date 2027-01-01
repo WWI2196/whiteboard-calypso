@@ -1,3 +1,5 @@
+"""Aspect ratio estimation, board size and settings."""
+
 import numpy as np
 import pytest
 
@@ -23,7 +25,7 @@ def test_board_model():
 @pytest.mark.parametrize("pitch", [0, 10])
 @pytest.mark.parametrize("board", [(120, 90), (240, 120)])
 def test_estimate_aspect_zhang_he(yaw, pitch, board):
-    """The true board shape is recovered from one view, even at 60 degrees."""
+    """One view determines the true proportions of the board, even at 60 degrees."""
     c = camera_corners(yaw, pitch, board_cm=board)
     a, f = estimate_aspect(c, (1920, 1080))
     assert a == pytest.approx(board[0] / board[1], rel=0.025)
@@ -50,17 +52,18 @@ def test_presets_and_validation(tmp_path):
     cfg.write_text('[detect]\nmethod = "magic"\n')
     with pytest.raises(ValueError, match="detect.method"):
         load(config=cfg)
-    cfg.write_text('[detect]\nnot_a_setting = 1\n')
+    cfg.write_text("[detect]\nnot_a_setting = 1\n")
     with pytest.raises(ValueError, match="unknown setting"):
         load(config=cfg)
 
 
 def test_board_size_is_a_multiple_of_8():
-    """Fast resampling needs whole shrink factors (see ShapeLock.update)."""
+    """Fast resampling requires whole reduction factors (see ShapeLock.update)."""
     from calypso.track import ShapeLock
+
     for yaw in (0, 25, 40, 55):
         c = camera_corners(yaw)
         for lock in ShapeLock(1600), ShapeLock(1000, aspect=1.37):
-            for i in range(20):
+            for _ in range(20):
                 w, h = lock.update(c, 1, (1920, 1080))
                 assert w % 8 == 0 and h % 8 == 0 and max(w, h) in (1600, 1000)

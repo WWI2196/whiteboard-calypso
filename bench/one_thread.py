@@ -1,9 +1,9 @@
-"""How much the live optimisations help a weak computer: OpenCV held to one thread.
+"""Effect of the live optimisations on a slow computer, with OpenCV limited to one thread.
 
     uv run python bench/one_thread.py clip.mp4
 
-`plain` cleans every frame, in turn, and searches for the board every time. `optimised` is the
-program as it runs live. Both get the clip at 30 frames a second and skip what they miss.
+`plain` cleans every frame in sequence and searches for the board every time. `optimised` uses the
+live configuration. Both receive the clip at 30 frames per second and skip the frames they miss.
 """
 
 import sys
@@ -18,6 +18,7 @@ SECONDS = 8
 
 
 def run(frames, plain: bool) -> str:
+    """Process the clip for a fixed time and return one line with the results."""
     p = Pipeline(load("classroom"))
     for _ in range(8):
         p.process(frames[0])
@@ -37,7 +38,10 @@ def run(frames, plain: bool) -> str:
         time.sleep(max(0, start + (k + 1) / 30 - time.perf_counter()))
     cpu = time.process_time() - cpu
     p.close()
-    return f"{'plain' if plain else 'optimised':<9} {n / SECONDS:5.1f} frames/s, {1000 * cpu / n:3.0f} ms of processor time a frame"
+    return (
+        f"{'plain' if plain else 'optimised':<9} {n / SECONDS:5.1f} frames/s, "
+        f"{1000 * cpu / n:3.0f} ms of processor time a frame"
+    )
 
 
 if __name__ == "__main__":

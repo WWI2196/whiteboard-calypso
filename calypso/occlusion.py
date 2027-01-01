@@ -1,21 +1,19 @@
-"""Seeing through the person in front of the board.
+"""Preservation of writing behind a person, and the translucent person overlay.
 
-StableBoard keeps a copy of the board and only updates the parts that have been still for a
-while, so a moving lecturer never gets copied in and what they cover stays visible from
-before. Adapted from clemuuuu/Whiteboard_scanner's StableBoard (MIT, credited):
+StableBoard keeps a copy of the board and updates only regions that have been stationary for some
+time. A moving person is not copied, and covered writing remains visible. The method is adapted from
+the StableBoard class of clemuuuu/Whiteboard_scanner (MIT):
 
-  * motion is measured on the RAW rectified board (cleaning would turn a person almost
-    white, so they would look "still" and get baked in);
-  * a grid cell is copied only after it has been still for `still_seconds`;
-  * a cell where a big blob changed against the kept board (a person standing still, not
-    just new ink) must stay still for `object_seconds`;
-  * a changed blob with ANY moving part (the writing arm) is blocked entirely, even the
-    parts of the body that are still.
+  * Motion is measured on the rectified camera image. Cleaning would make a person almost white
+    and therefore apparently stationary.
+  * A grid cell is copied after it has been stationary for `still_seconds`.
+  * A cell with a large change, such as a person standing still, must remain stationary for
+    `object_seconds`.
+  * A changed region with any moving part, such as a writing arm, is blocked completely.
 
-Our changes: time-based settings (independent of frame rate), an optional pretrained
-person mask (MediaPipe) that blocks cells directly, the per-cell copy loop in the C++
-core, and the "ghost": the lecturer drawn faintly over the clean board, so viewers still
-see where they stand and point.
+This project adds time-based settings that do not depend on the frame rate, an optional person mask
+from MediaPipe, a C++ implementation of the copy loop and a translucent overlay that shows where the
+person stands and points.
 """
 
 from __future__ import annotations
@@ -31,23 +29,34 @@ from .native import kernels
 
 
 class StableBoard:
-    """Remembers the writing behind a person.
+    """Copy of the board that keeps the writing behind a person.
 
-    The camera cannot see through a person, so we keep a copy of the board, cut into small cells
-    (128 x 80 with the person model, 32 x 20 without). About 8 times a second we check every cell.
-    If somebody covers it or something moves there, the old writing stays. If it is clear and
-    still, the new writing is copied."""
+    The board is divided into cells: 128 x 80 with the person model and 32 x 20 without it. The
+    cells are checked about eight times per second. A covered or moving cell keeps its previous
+    content. A clear and stationary cell receives the new content.
+    """
 
     REFRESH = 8  # Samples between refreshes of stationary cells (about 1 s)
 
-    def __init__(self, still_seconds: float = 1.0, object_seconds: float = 3.0,
-                 sample_hz: float = 8.0, grid: tuple[int, int] = (32, 20),
-                 pixel_threshold: int = 25, motion_fraction: float = 0.01,
-                 blob_threshold: int = 20, object_threshold: int = 30,
-                 object_fraction: float = 0.15, diff_thresh: float = 1.5,
-                 sharp_threshold: float = 0.05):
-        """still_seconds: how long a cell must be still before it is copied.
-        object_seconds: how long a big new shape must be still, because it can be a person."""
+    def __init__(
+        self,
+        still_seconds: float = 1.0,
+        object_seconds: float = 3.0,
+        sample_hz: float = 8.0,
+        grid: tuple[int, int] = (32, 20),
+        pixel_threshold: int = 25,
+        motion_fraction: float = 0.01,
+        blob_threshold: int = 20,
+        object_threshold: int = 30,
+        object_fraction: float = 0.15,
+        diff_thresh: float = 1.5,
+        sharp_threshold: float = 0.05,
+    ):
+        """Create an empty board.
+
+        `still_seconds` is the time a cell must be stationary before it is copied. `object_seconds`
+        is the longer time for a large new shape, which can be a person.
+        """
         self.sample_dt = 1.0 / sample_hz
         self.n_frames = max(2, int(round(still_seconds * sample_hz)))
         self.n_object = max(1, int(round(object_seconds * sample_hz)))
@@ -65,7 +74,7 @@ class StableBoard:
         self.reset()
 
     def reset(self) -> None:
-        """Forget the kept board and start again."""
+        """Discard the kept board."""
         self.resets += 1
         self.buffer: deque = deque(maxlen=self.n_frames)
         self.board: np.ndarray | None = None
@@ -73,7 +82,9 @@ class StableBoard:
         self.board_raw: np.ndarray | None = None
         self.still = np.zeros((self.grid[1], self.grid[0]), np.int32)
         self._foreground = None
-        self.person_small: np.ndarray | None = None  # Presenter silhouette at motion detection resolution
+        self.person_small: np.ndarray | None = (
+            None  # Person silhouette at motion detection resolution
+        )
         self.cells_copied = 0
         self._model_cover = None
         self._last_sample = -1e9
@@ -81,7 +92,7 @@ class StableBoard:
         self._bounds = None
 
     def resize(self, size: tuple[int, int]) -> None:
-        """Preserve covered pixels when the physical aspect estimate settles."""
+        """Resize the kept board and preserve covered pixels when the aspect ratio is updated."""
         board = cv2.resize(self.board, size, interpolation=cv2.INTER_LINEAR)
         raw = cv2.resize(self.board_raw, tuple(max(8, n // 4) for n in size))
         foreground = self._foreground
@@ -96,14 +107,14 @@ class StableBoard:
             ).astype(bool)
 
     def move(self, matrix: np.ndarray) -> None:
-        """The outline was corrected: move everything that is kept along, in one piece."""
+        """Transform all stored images after a correction of the outline."""
         h, w = self.board.shape[:2]
         sh, sw = self.board_raw.shape
-        down = np.diag([sw / w, sh / h, 1.])
+        down = np.diag([sw / w, sh / h, 1.0])
         small = down @ matrix @ np.linalg.inv(down)
 
         def warp(image, m):
-            """Move one of the kept pictures."""
+            """Transform one stored image."""
             return cv2.warpPerspective(
                 image, m, image.shape[1::-1], borderMode=cv2.BORDER_REPLICATE
             )
@@ -116,7 +127,7 @@ class StableBoard:
 
     @staticmethod
     def _small_gray(raw: np.ndarray) -> np.ndarray:
-        """A grey copy at a quarter of the size, a little blurred. Good enough to see movement."""
+        """Return a slightly blurred grey copy at a quarter of the size for motion detection."""
         h, w = raw.shape[:2]
         g = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
         g = cv2.resize(g, (max(8, w // 4), max(8, h // 4)), interpolation=cv2.INTER_AREA)
@@ -124,7 +135,7 @@ class StableBoard:
 
     @staticmethod
     def _chroma(raw, size):
-        """Colour relative to the paper, independent of a global cast."""
+        """Return the colour relative to the bare board, independent of a global colour cast."""
         small = cv2.resize(raw, size, interpolation=cv2.INTER_AREA)
         _, red, blue = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb))
         for channel in (red, blue):
@@ -133,13 +144,15 @@ class StableBoard:
         return red, blue
 
     def _clothing(self, diff, size, changed):
-        """A broad colour change entering at an edge can hide the writing
-        without any change in brightness. Ignore narrow coloured pen marks.
+        """Return regions with a broad colour change that starts at an edge of the board.
+
+        Clothing can cover writing without a change in brightness. Narrow coloured strokes are
+        ignored.
         """
         # A face or sleeve can match board luminance. Accept a weak chroma change
         # only when it connects to an area with strong luminance change.
         colour = cv2.compare(diff, 6, cv2.CMP_GT)
-        if cv2.countNonZero(colour) < .002 * colour.size:
+        if cv2.countNonZero(colour) < 0.002 * colour.size:
             return np.zeros_like(colour, dtype=bool)
         mask = cv2.bitwise_or(colour, changed)
         # Bridge narrow stripes where underlying ink matches the foreground.
@@ -149,37 +162,49 @@ class StableBoard:
         x, y, w, h, area = stats.T
         edge = (x == 0) | (y == 0) | (x + w == size[0]) | (y + h == size[1])
         seeds = labels[(changed > 0) | (diff > 18)]
-        supported = np.bincount(seeds, minlength=len(area)) > .001 * mask.size
-        keep = edge & supported & (area > .01 * mask.size) & (area < .6 * mask.size)
+        supported = np.bincount(seeds, minlength=len(area)) > 0.001 * mask.size
+        keep = edge & supported & (area > 0.01 * mask.size) & (area < 0.6 * mask.size)
         keep[0] = False
         return keep[labels] & (colour > 0)
 
     def _cell_bounds(self, H, W, h, w):
-        """Where each cell begins and ends, in the full board and in the small copy."""
+        """Return the cell boundaries in the full board and in the reduced copy."""
         if self._bounds is None or self._bounds[0] != (H, W, h, w):
             gx, gy = self.grid
-            self._bounds = ((H, W, h, w),
-                            np.linspace(0, H, gy + 1).astype(np.int32),
-                            np.linspace(0, W, gx + 1).astype(np.int32),
-                            np.linspace(0, h, gy + 1).astype(np.int32),
-                            np.linspace(0, w, gx + 1).astype(np.int32))
+            self._bounds = (
+                (H, W, h, w),
+                np.linspace(0, H, gy + 1).astype(np.int32),
+                np.linspace(0, W, gx + 1).astype(np.int32),
+                np.linspace(0, h, gy + 1).astype(np.int32),
+                np.linspace(0, w, gx + 1).astype(np.int32),
+            )
         return self._bounds[1:]
 
     def due(self, now: float | None = None) -> bool:
-        """True when the next update would take a sample (so the caller only needs to clean
-        the board then; between samples the kept board is shown as it is)."""
+        """Return whether the next update takes a sample.
+
+        Between samples the kept board is unchanged, so the caller does not need to clean a new one.
+        """
         now = time.monotonic() if now is None else now
         return self.board is None or now - self._last_sample >= self.sample_dt
 
-    def update(self, cleaned: np.ndarray, raw: np.ndarray, now: float | None = None,
-               person_mask: np.ndarray | None = None,
-               hold: np.ndarray | None = None, covered: bool = False,
-               shadow: np.ndarray | None = None) -> np.ndarray:
-        """Feed the cleaned and raw rectified board; returns the kept (person-free) board.
-        person_mask: optional HxW mask (board pixels) of people from a segmenter.
-        hold: optional mask of things in front (a chair): what was seen there before is kept.
-        covered: somebody hides a side of the board, so a big still shape is them, not the board.
-        shadow: optional mask of what is known to be only somebody's shadow on the board."""
+    def update(
+        self,
+        cleaned: np.ndarray,
+        raw: np.ndarray,
+        now: float | None = None,
+        person_mask: np.ndarray | None = None,
+        hold: np.ndarray | None = None,
+        covered: bool = False,
+        shadow: np.ndarray | None = None,
+    ) -> np.ndarray:
+        """Process the cleaned and the rectified board and return the kept board.
+
+        person_mask  optional mask of people in board pixels
+        hold         optional mask of objects in front, where the previous content is kept
+        covered      a person hides one side, so a large stationary shape is treated as a person
+        shadow       optional mask of regions that are only a shadow on the board
+        """
         now = time.monotonic() if now is None else now
         # Initialise the saved board from the first sample, leaving foreground regions blank.
         if self.board is None or self.board.shape != cleaned.shape:
@@ -189,7 +214,7 @@ class StableBoard:
             self.board = cleaned.copy()
             if person_mask is not None and person_mask.any():
                 # No previous pixels exist here. Leave unseen areas blank
-                # until the presenter moves and the camera can read them.
+                # until the person moves and the camera can read them.
                 mask = person_mask.astype(bool)
                 visible = ~mask[::8, ::8]
                 paper = cleaned[::8, ::8][visible]
@@ -220,15 +245,19 @@ class StableBoard:
 
         gx, gy = self.grid
         # Measure per-pixel motion as the luminance range across recent samples.
-        moved = kernels.range_over_frames(np.ascontiguousarray(np.stack(self.buffer))) > self.pixel_threshold
+        moved = (
+            kernels.range_over_frames(np.ascontiguousarray(np.stack(self.buffer)))
+            > self.pixel_threshold
+        )
         fraction = cv2.resize(moved.astype(np.float32), (gx, gy), interpolation=cv2.INTER_AREA)
         unstable = cv2.dilate(
             (fraction > self.motion_fraction).astype(np.uint8), np.ones((3, 3), np.uint8)
         )
         seen = np.ones((gy, gx), bool)
-        if person_mask is not None:  # Exclude the presenter from the global motion check
+        if person_mask is not None:  # Exclude the person from the global motion check
             seen = shrink(np.float32(person_mask), (gx, gy)) == 0
-        if seen.any() and unstable[seen].mean() > 0.6:  # Widespread change suggests exposure, lighting or camera motion
+        # Widespread change suggests exposure, lighting or camera motion
+        if seen.any() and unstable[seen].mean() > 0.6:
             self.still[:] = 0
             self.person_small = None
             return self.board
@@ -239,8 +268,13 @@ class StableBoard:
         # Compare with the saved board to detect foreground that has stopped moving.
         diff = cv2.absdiff(g, self.board_raw)
         # Use morphological opening to retain broad components and remove thin ink.
-        changed = cv2.morphologyEx((diff > self.object_threshold).astype(np.uint8), cv2.MORPH_OPEN, self._open_k)
-        objects = cv2.resize(changed.astype(np.float32), (gx, gy), interpolation=cv2.INTER_AREA) > self.object_fraction
+        changed = cv2.morphologyEx(
+            (diff > self.object_threshold).astype(np.uint8), cv2.MORPH_OPEN, self._open_k
+        )
+        objects = (
+            cv2.resize(changed.astype(np.float32), (gx, gy), interpolation=cv2.INTER_AREA)
+            > self.object_fraction
+        )
         objects = cv2.dilate(objects.astype(np.uint8), np.ones((3, 3), np.uint8))
         # Keep the entire connected component blocked when part of it is moving.
         red, blue = self._chroma(raw, g.shape[::-1])
@@ -261,7 +295,7 @@ class StableBoard:
             sharpness = np.abs(lr - cv2.GaussianBlur(lr, (0, 0), 3))
             motion &= sharpness > self.sharp_threshold
             # Corner noise moves existing ink by several pixels on an
-            # enlarged sheet. A presenter must introduce some new intensity
+            # enlarged sheet. A person must introduce some new intensity
             # outside the range of nearby saved pixels, unlike shifted ink.
             radius = max(4, round(max(g.shape) * 0.02))
             window = np.ones((2 * radius + 1,) * 2, np.uint8)
@@ -274,8 +308,11 @@ class StableBoard:
             # Lighter clothing can be brighter than the board. Require a
             # broad change linked to a border so an interior lighting
             # change or a real erasure does not become permanent foreground.
-            solid = cv2.morphologyEx((cv2.subtract(self.board_raw, g) > 65).astype(np.uint8),
-                                     cv2.MORPH_OPEN, self._open_k).astype(bool)
+            solid = cv2.morphologyEx(
+                (cv2.subtract(self.board_raw, g) > 65).astype(np.uint8),
+                cv2.MORPH_OPEN,
+                self._open_k,
+            ).astype(bool)
             broad = cv2.morphologyEx(blob, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
             broad = cv2.morphologyEx(broad, cv2.MORPH_OPEN, self._open_k)
             if broad.any():
@@ -305,16 +342,22 @@ class StableBoard:
         else:
             self._foreground = None
         if person_mask is not None:
-            # Use the MediaPipe mask to protect saved cells while the presenter is stationary.
+            # Use the MediaPipe mask to protect saved cells while the person is stationary.
             # Extend it with current differences to recover connected hands and fill brief gaps.
-            pm_small = cv2.resize(person_mask.astype(np.float32), g.shape[::-1],
-                                  interpolation=cv2.INTER_AREA) > .03
+            pm_small = (
+                cv2.resize(
+                    person_mask.astype(np.float32), g.shape[::-1], interpolation=cv2.INTER_AREA
+                )
+                > 0.03
+            )
             seeds = pm_small.copy()
             if self._model_cover is not None:
                 seeds |= self._model_cover & (diff > self.blob_threshold // 2)
             self._model_cover = pm_small
             if shadow is not None:
-                shadow = cv2.resize(np.uint8(shadow), g.shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
+                shadow = (
+                    cv2.resize(np.uint8(shadow), g.shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
+                )
                 seeds &= ~shadow
             if seeds.any():
                 reach = cv2.dilate(np.uint8(seeds), np.ones((15, 15), np.uint8))
@@ -323,13 +366,16 @@ class StableBoard:
                 _, parts = cv2.connectedComponents(edge)
                 pm_small = np.isin(parts, np.unique(parts[seeds]))
             person[pm_small] = 1
-            pm_cells = cv2.resize(pm_small.astype(np.float32), (gx, gy), interpolation=cv2.INTER_AREA) > 0
+            pm_cells = (
+                cv2.resize(pm_small.astype(np.float32), (gx, gy), interpolation=cv2.INTER_AREA) > 0
+            )
             pm_cells = cv2.dilate(pm_cells.astype(np.uint8), np.ones((3, 3), np.uint8))
-            # When MediaPipe detects a presenter, use its mask to distinguish the body from
+            # When MediaPipe detects a person, use its mask to distinguish the body from
             # connected changes such as writing and shadows.
             if pm_cells.any():
-                # Chroma can reveal skin or clothing missed by the model. Hold solid changes while
-                # they touch the mask, and briefly when isolated. Thin strokes can update immediately.
+                # Chroma can reveal skin or clothing missed by the model. Hold solid changes
+                # while they touch the mask, and briefly when isolated. Thin strokes update
+                # immediately.
                 tinted = np.uint8(tint > 7)
                 solid = cv2.morphologyEx(tinted, cv2.MORPH_OPEN, self._open_k)
                 _, parts = cv2.connectedComponents(
@@ -337,8 +383,10 @@ class StableBoard:
                 )
                 cloth = solid & np.uint8(np.isin(parts, np.unique(parts[pm_small & (parts > 0)])))
                 cloth = cv2.dilate(cloth, self._open_k) & (tinted | np.uint8(clothing))
-                cloth, solid = (cv2.resize(np.float32(m), (gx, gy), interpolation=cv2.INTER_AREA) > .03
-                                for m in (cloth, solid))
+                cloth, solid = (
+                    cv2.resize(np.float32(m), (gx, gy), interpolation=cv2.INTER_AREA) > 0.03
+                    for m in (cloth, solid)
+                )
                 missed = cloth | (solid & (still < self.n_second))
                 blocked = np.maximum(
                     pm_cells, cv2.dilate(np.uint8(missed), np.ones((3, 3), np.uint8))
@@ -349,7 +397,7 @@ class StableBoard:
                 blocked = np.maximum(blocked, pm_cells)
             self.still[pm_cells > 0] = 0
         # An erased pen stroke is a changed component too. It cannot be a
-        # presenter unless it has some thickness at this resolution.
+        # person unless it has some thickness at this resolution.
         silhouette = cv2.morphologyEx(
             person, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         )
@@ -361,30 +409,56 @@ class StableBoard:
             return self.board
 
         if hold is not None:
-            covered = cv2.resize(np.uint8(hold), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_NEAREST)
-            covered = np.uint8(cv2.resize(np.float32(covered), (gx, gy), interpolation=cv2.INTER_AREA) > .02)
+            covered = cv2.resize(
+                np.uint8(hold), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_NEAREST
+            )
+            covered = np.uint8(
+                cv2.resize(np.float32(covered), (gx, gy), interpolation=cv2.INTER_AREA) > 0.02
+            )
             blocked = np.maximum(blocked, covered)
             self.still[covered > 0] = 0
         # Update clear, stationary cells and keep their previous pixels elsewhere.
         skip = np.ascontiguousarray(np.maximum(unstable, blocked).astype(np.uint8))
         ys, xs, ys_s, xs_s = self._cell_bounds(*cleaned.shape[:2], *g.shape)
         self.cells_copied = kernels.stable_update(
-            self.board, self.board_raw, np.ascontiguousarray(cleaned), np.ascontiguousarray(g),
-            ys, xs, ys_s, xs_s, skip, np.ascontiguousarray(objects.astype(np.uint8)),
-            np.ascontiguousarray(self.still), n_object, self.diff_thresh)
+            self.board,
+            self.board_raw,
+            np.ascontiguousarray(cleaned),
+            np.ascontiguousarray(g),
+            ys,
+            xs,
+            ys_s,
+            xs_s,
+            skip,
+            np.ascontiguousarray(objects.astype(np.uint8)),
+            np.ascontiguousarray(self.still),
+            n_object,
+            self.diff_thresh,
+        )
         self._samples += 1
         if self._samples % self.REFRESH == 0:
             # Refresh long-stationary cells from the current sample to clear faint foreground
             # boundaries that fell below the change threshold.
             skip |= np.uint8((self.still < self.REFRESH) | (objects > 0))
             kernels.stable_update(
-                self.board, self.board_raw, np.ascontiguousarray(cleaned), np.ascontiguousarray(g),
-                ys, xs, ys_s, xs_s, skip, np.ascontiguousarray(objects.astype(np.uint8)),
-                np.ascontiguousarray(self.still), n_object, 0.)
+                self.board,
+                self.board_raw,
+                np.ascontiguousarray(cleaned),
+                np.ascontiguousarray(g),
+                ys,
+                xs,
+                ys_s,
+                xs_s,
+                skip,
+                np.ascontiguousarray(objects.astype(np.uint8)),
+                np.ascontiguousarray(self.still),
+                n_object,
+                0.0,
+            )
         return self.board
 
     def person_mask(self, size: tuple[int, int]) -> np.ndarray | None:
-        """Last estimated person silhouette at board size (w, h), or None."""
+        """Return the latest person silhouette at board size (w, h), or None."""
         if self.person_small is None or not self.person_small.any():
             return None
         if self.person_small.mean() > 0.6:  # Board-wide changes indicate lighting variation
@@ -397,12 +471,13 @@ class StableBoard:
 def person_overlay(
     clean: np.ndarray, raw: np.ndarray, matte: np.ndarray, paper, strength: float
 ) -> np.ndarray:
-    """The person, see-through, behind the writing of a white board. Returns a new image.
+    """Return the board with a translucent person behind the writing.
 
-    matte: how much of each pixel is the person, 0 to 1. paper: colour of the bare board in
-    `raw`; dividing by it gives the person the light of the cleaned board, and leaves no grey
-    edge where the outline is a little wide."""
-    x, y, w, h = cv2.boundingRect(np.uint8(matte > .01))
+    `matte` is the person's share of every pixel from 0 to 1. `paper` is the colour of the bare
+    board in `raw`. Division by this colour matches the lighting of the person to the cleaned board
+    and prevents a grey edge where the outline is too wide.
+    """
+    x, y, w, h = cv2.boundingRect(np.uint8(matte > 0.01))
     if not w:
         return clean
     out = clean.copy()
@@ -414,11 +489,19 @@ def person_overlay(
     return out
 
 
-def ghost_overlay(clean: np.ndarray, raw: np.ndarray, mask: np.ndarray | None,
-                  strength: float = 0.25, outline=(40, 140, 255), ink_on_top: bool = False) -> np.ndarray:
-    """Draw the person faintly over the clean board, with an optional outline. Returns a new image.
-    Only the person's bounding box is blended (cv2.blendLinear), about 7x faster than the
-    whole board. ink_on_top: the writing on a white board keeps its full strength."""
+def ghost_overlay(
+    clean: np.ndarray,
+    raw: np.ndarray,
+    mask: np.ndarray | None,
+    strength: float = 0.25,
+    outline=(40, 140, 255),
+    ink_on_top: bool = False,
+) -> np.ndarray:
+    """Return the board with a faint person and an optional outline.
+
+    Only the bounding box of the person is blended, which is about seven times faster than blending
+    the whole board. With `ink_on_top`, the writing on a white board keeps its full contrast.
+    """
     if mask is None or not mask.any():
         return clean
     m8 = mask.astype(np.uint8)

@@ -1,7 +1,8 @@
-"""Regressions for distant writing and partial covers in a fixed camera."""
+"""Averaging of distant writing and partial covers with a stationary camera."""
 
 import cv2
 import numpy as np
+import pytest
 
 from calypso.enhance import SensorStack
 from calypso.occlusion import StableBoard
@@ -13,22 +14,26 @@ def test_subpixel_drift_does_not_smear_faint_writing():
     paper = np.full((250, 350), 148, np.uint8)
     for x in (48, 211):
         cv2.putText(paper, "Test", (x, 87), 0, 1, 35, 3)
-    cv2.putText(paper, "809", (105, 172), 0, .46, 131, 1, cv2.LINE_AA)
-    ref = cv2.GaussianBlur(paper, (0, 0), .86)
+    cv2.putText(paper, "809", (105, 172), 0, 0.46, 131, 1, cv2.LINE_AA)
+    ref = cv2.GaussianBlur(paper, (0, 0), 0.86)
     rng = np.random.default_rng(2)
     stack = SensorStack(8, tol=1, rolling=True)
     for i in range(72):
         offset = 1.45 * np.sin(i / 6)
-        frame = cv2.warpAffine(ref, np.float32([[1, 0, offset], [0, 1, -offset]]),
-                               paper.shape[::-1], flags=cv2.INTER_CUBIC)
-        noisy = np.uint8(frame + .5 + rng.normal(0, 1.4, paper.shape))
+        frame = cv2.warpAffine(
+            ref,
+            np.float32([[1, 0, offset], [0, 1, -offset]]),
+            paper.shape[::-1],
+            flags=cv2.INTER_CUBIC,
+        )
+        noisy = np.uint8(frame + 0.5 + rng.normal(0, 1.4, paper.shape))
         stack.add(cv2.cvtColor(noisy, cv2.COLOR_GRAY2BGR), q)
         if i % 4 == 0:
             avg = stack.float_mean()
     y, x = np.s_[155:177, 100:140]
     ox, oy = stack.origin
-    difference = avg[y.start - oy:y.stop - oy, x.start - ox:x.stop - ox, 0] - ref[y, x]
-    assert np.mean(np.abs(difference)) < .38
+    difference = avg[y.start - oy : y.stop - oy, x.start - ox : x.stop - ox, 0] - ref[y, x]
+    assert np.mean(np.abs(difference)) < 0.38
 
 
 def test_similar_brightness_shirt_preserves_ink_while_other_cells_update():
@@ -66,7 +71,7 @@ def test_remaining_ink_keeps_pose_through_long_partial_cover(monkeypatch):
     cv2.putText(frame, "North", (115, 141), 0, 1.1, (40,) * 3, 3)
     cv2.putText(frame, "South", (120, 236), 0, 1.1, (40,) * 3, 3)
     cv2.putText(frame, "809", (272, 192), 0, 2, (25,) * 3, 5)
-    det = Detection(q, "edges", score=.9)
+    det = Detection(q, "edges", score=0.9)
     monkeypatch.setattr(pipe.finder, "find", lambda f, prior: det)
     for i in range(8):
         result = pipe.process(frame, i / 8)
@@ -74,7 +79,7 @@ def test_remaining_ink_keeps_pose_through_long_partial_cover(monkeypatch):
     hidden = frame.copy()
     hidden[:, 240:445] = 55
     for i in range(8, 32):
-        det = None if i < 22 else Detection(q + (350, 0), "edges", score=.94)
+        det = None if i < 22 else Detection(q + (350, 0), "edges", score=0.94)
         result = pipe.process(hidden, i / 8)
         assert result.corners is not None and np.allclose(result.corners, q)
         assert np.array_equal(kept, pipe.stable.board)
@@ -95,5 +100,5 @@ def test_burst_realigns_after_cover_without_reusing_old_pixels():
     b[150:170, 170:190] = 99
     stack.add(b, q)
     resumed = stack.float_mean()
-    assert np.mean(cv2.absdiff(resumed[:120], expected[:120])) < .2
-    assert resumed[150, 170, 0] == 99
+    assert np.mean(cv2.absdiff(resumed[:120], expected[:120])) < 0.2
+    assert resumed[150, 170, 0] == pytest.approx(99, abs=0.01)

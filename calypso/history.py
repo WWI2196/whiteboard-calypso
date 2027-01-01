@@ -1,20 +1,20 @@
-"""Board history: saved board states, pre-erase snapshots and the lecture PDF.
+"""Board history: saved board states, snapshots before erasures and the lecture PDF.
 
 ```mermaid
 flowchart LR
     KEPT["Kept board"] -->|2 Hz| INK["Ink mask"]
-    INK --> CMP{"vs reference"}
-    CMP -->|"ink only added"| ADV["reference = now"]
-    CMP -->|"region lost half its ink"| PRE["save pre-erase"]
-    CMP -->|"new writing followed by a pause"| NOTE["save writing"]
-    CMP -->|"every 30 s if changed"| PER["save periodic"]
+    INK --> CMP{"Compare with<br/>reference"}
+    CMP -->|"ink only added"| ADV["Update reference"]
+    CMP -->|"region lost half its ink"| PRE["Save pre-erase"]
+    CMP -->|"new writing, then a pause"| NOTE["Save writing"]
+    CMP -->|"every 30 s if changed"| PER["Save periodic"]
 ```
 
-Erase rule adapted from ishaanseth/lecture-pdf-maker: ink in the reference with no ink near
-it now counts as lost. Their tool works on a finished video; this one runs live. The
-reference follows the board while ink is only added and is held while ink disappears.
-Ink is measured on the person-free kept board, and any StableBoard reset (`epoch`) starts
-a fresh comparison. The PDF writer embeds the JPEGs directly, no PDF library.
+The erase rule is adapted from ishaanseth/lecture-pdf-maker, which processes finished videos:
+reference ink with no current ink nearby counts as lost. This version runs live. The reference
+follows the board while ink is added and is held while ink disappears. Ink is measured on the kept
+board without the person, and every StableBoard reset (`epoch`) starts a new comparison. The PDF
+writer embeds the JPEG files directly and needs no PDF library.
 """
 
 from __future__ import annotations
@@ -27,9 +27,13 @@ import numpy as np
 
 
 def board_jpeg(board: np.ndarray, quality: int) -> bytes:
-    """Keep full chroma resolution for thin strokes in the stream and PDF."""
-    options = [cv2.IMWRITE_JPEG_QUALITY, quality,
-               cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444]
+    """Encode a board as JPEG with full chroma resolution, which preserves thin strokes."""
+    options = [
+        cv2.IMWRITE_JPEG_QUALITY,
+        quality,
+        cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
+        cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+    ]
     ok, data = cv2.imencode(".jpg", board, options)
     if not ok:
         raise RuntimeError("JPEG encoding failed")
@@ -38,7 +42,7 @@ def board_jpeg(board: np.ndarray, quality: int) -> bytes:
 
 @dataclass
 class Snapshot:
-    """One saved board picture."""
+    """One saved board state."""
 
     id: int
     t: float  # Wall-clock timestamp from time.time()
@@ -50,8 +54,11 @@ class Snapshot:
 
 
 def ink_mask(board: np.ndarray, dark: bool = False, scale: int = 4) -> np.ndarray:
-    """Ink mask of a cleaned board at 1/scale size. Uses the min channel on light boards
-    so pale colours count, the max channel on dark ones."""
+    """Return the ink mask of a cleaned board at 1/scale of its size.
+
+    The minimum colour channel is used on light boards, so pale colours are included. The maximum
+    channel is used on dark boards.
+    """
     h, w = board.shape[:2]
     small = cv2.resize(
         board, (max(1, w // scale), max(1, h // scale)), interpolation=cv2.INTER_AREA
@@ -61,10 +68,17 @@ def ink_mask(board: np.ndarray, dark: bool = False, scale: int = 4) -> np.ndarra
     return small.min(axis=2) < 190
 
 
-def lost_fraction(ref: np.ndarray, cur: np.ndarray, grid=(4, 3), min_ink: float = 0.003,
-                  kernel: np.ndarray | None = None) -> tuple[float, float]:
-    """Share of `ref` ink with no `cur` ink nearby: (whole board, worst region).
-    Regions with too little ink are skipped."""
+def lost_fraction(
+    ref: np.ndarray,
+    cur: np.ndarray,
+    grid=(4, 3),
+    min_ink: float = 0.003,
+    kernel: np.ndarray | None = None,
+) -> tuple[float, float]:
+    """Return the share of `ref` ink with no `cur` ink nearby: (whole board, worst region).
+
+    Regions with too little ink are skipped.
+    """
     k = np.ones((5, 5), np.uint8) if kernel is None else kernel
     near = cv2.dilate(cur.astype(np.uint8), k) > 0
     lost = ref & ~near
@@ -83,12 +97,24 @@ def lost_fraction(ref: np.ndarray, cur: np.ndarray, grid=(4, 3), min_ink: float 
 
 
 class History:
-    """Saves the board from time to time. When somebody wipes it, the board as it was before is saved."""
+    """Saved board states, including the state before every detected erasure."""
 
-    def __init__(self, every_seconds: float = 30.0, sample_hz: float = 2.0,
-                 erase_fraction: float = 0.5, sustain: int = 2, hold_seconds: float = 10.0,
-                 max_items: int = 300, quality: int = 85, dark: bool = False):
-        """every_seconds: how often to save. erase_fraction: how much ink must go to count as wiped."""
+    def __init__(
+        self,
+        every_seconds: float = 30.0,
+        sample_hz: float = 2.0,
+        erase_fraction: float = 0.5,
+        sustain: int = 2,
+        hold_seconds: float = 10.0,
+        max_items: int = 300,
+        quality: int = 85,
+        dark: bool = False,
+    ):
+        """Create an empty history.
+
+        `every_seconds` is the interval between periodic snapshots. `erase_fraction` is the ink loss
+        that counts as an erasure.
+        """
         self.every = every_seconds
         self.dt = 1.0 / sample_hz
         self.erase_fraction = erase_fraction
@@ -103,7 +129,7 @@ class History:
         self._restart()
 
     def _restart(self) -> None:
-        """Another board: compare from the beginning again."""
+        """Start a new comparison after the kept board was reset."""
         self._ref = None  # Saved board image, ink mask and ink fraction
         self._held_since = None
         self._losing = 0
@@ -113,14 +139,14 @@ class History:
         self._baseline = self._pending = None
 
     def pause(self):
-        """A gap in visibility does not count toward the writing pause."""
+        """Exclude a period without a visible board from the writing pause."""
         self._pending = None
         self._losing = 0
 
     def update(
         self, board: np.ndarray, now: float | None = None, epoch: int = 0, obstructed: bool = False
     ) -> str | None:
-        """Feed the kept board. Returns the kind of snapshot saved, or None."""
+        """Process the kept board. Return the kind of the saved snapshot, or None."""
         now = time.monotonic() if now is None else now
         if epoch != self._epoch:  # Reset comparisons when the saved board is reset
             self._epoch = epoch
@@ -177,29 +203,31 @@ class History:
         return saved
 
     def _settled_writing(self, mask, now):
-        """Wait for a pause after new strokes. Ignore small edge and registration changes."""
+        """Return whether new strokes were followed by a pause. Small registration changes are
+        ignored.
+        """
         kernel = np.ones((3, 3), np.uint8)
 
         def added(current, previous):
-            """How many ink pixels are new."""
+            """Count the ink pixels that are not close to previous ink."""
             near = cv2.dilate(previous.astype(np.uint8), kernel)
             return np.count_nonzero(current & (near == 0))
 
         if self._baseline.shape != mask.shape:
             self._baseline = mask
             self._pending = None
-        if added(mask, self._baseline) < max(12, .001 * mask.size):
+        if added(mask, self._baseline) < max(12, 0.001 * mask.size):
             self._pending = None
             return False
         if self._pending is not None:
             candidate, since = self._pending
-            if added(mask, candidate) + added(candidate, mask) < max(5, .00025 * mask.size):
+            if added(mask, candidate) + added(candidate, mask) < max(5, 0.00025 * mask.size):
                 return now - since >= 2.5
         self._pending = (mask, now)
         return False
 
     def _changed_since_saved(self, mask: np.ndarray) -> bool:
-        """Is there more than 3% new or missing ink since the last saved picture?"""
+        """Return whether more than 3% of the ink changed since the last snapshot."""
         if self._last_saved_mask is None:
             return mask.mean() > 0.001
         if self._last_saved_mask.shape != mask.shape:
@@ -208,14 +236,25 @@ class History:
         gained, _ = lost_fraction(mask, self._last_saved_mask)
         return lost > 0.03 or gained > 0.03
 
-    def add(self, board: np.ndarray, kind: str = "manual", ink: float | None = None,
-            mask: np.ndarray | None = None) -> Snapshot:
-        """Save this board as a JPEG, with a small preview. If the list is full, drop an old one."""
+    def add(
+        self,
+        board: np.ndarray,
+        kind: str = "manual",
+        ink: float | None = None,
+        mask: np.ndarray | None = None,
+    ) -> Snapshot:
+        """Save a board with a small preview. A full history loses its oldest entry."""
         mask = ink_mask(board, self.dark) if mask is None else mask
-        snap = Snapshot(self._next_id, time.time(), kind, board_jpeg(board, self.quality),
-                        (board.shape[1], board.shape[0]), float(mask.mean()) if ink is None else ink)
+        snap = Snapshot(
+            self._next_id,
+            time.time(),
+            kind,
+            board_jpeg(board, self.quality),
+            (board.shape[1], board.shape[0]),
+            float(mask.mean()) if ink is None else ink,
+        )
         # Send small previews to limit bandwidth when browsing long sessions.
-        scale = min(1., 264 / max(snap.size))
+        scale = min(1.0, 264 / max(snap.size))
         size = tuple(max(1, round(x * scale)) for x in snap.size)
         snap.preview = board_jpeg(cv2.resize(board, size, interpolation=cv2.INTER_AREA), 80)
         self._next_id += 1
@@ -232,22 +271,30 @@ class History:
 
     # History access for viewing and export
     def index(self) -> list[dict]:
-        """The list of saved boards, for the web page."""
-        return [{"id": s.id, "t": s.t, "clock": time.strftime("%H:%M:%S", time.localtime(s.t)),
-                 "kind": s.kind, "ink": round(s.ink, 4)} for s in list(self.items)]
+        """Return the list of saved boards for the web page."""
+        return [
+            {
+                "id": s.id,
+                "t": s.t,
+                "clock": time.strftime("%H:%M:%S", time.localtime(s.t)),
+                "kind": s.kind,
+                "ink": round(s.ink, 4),
+            }
+            for s in list(self.items)
+        ]
 
     def jpeg(self, snap_id: int, preview: bool = False) -> bytes | None:
-        """One saved board by its number."""
+        """Return the JPEG data of one saved board."""
         return next(
             (s.preview if preview else s.jpeg for s in list(self.items) if s.id == snap_id), None
         )
 
     def image(self, i: int) -> np.ndarray:
-        """One saved board as a picture we can work with."""
+        """Return one saved board as an image."""
         return cv2.imdecode(np.frombuffer(self.items[i].jpeg, np.uint8), cv2.IMREAD_COLOR)
 
     def pdf_bytes(self, final: np.ndarray | None = None) -> bytes:
-        """All saved boards as one PDF."""
+        """Return all saved boards as one PDF."""
         pages = [(s.jpeg, s.size) for s in list(self.items)]
         if final is not None:
             pages.append((board_jpeg(final, self.quality), final.shape[1::-1]))
@@ -255,7 +302,10 @@ class History:
 
 
 def write_pdf(pages: list[tuple[bytes, tuple[int, int]]], page_width_pt: float = 842.0) -> bytes:
-    """PDF with one JPEG per page. Pages are 842 pt wide (A4 long side), image aspect."""
+    """Create a PDF with one JPEG per page.
+
+    Pages are 842 pt wide, the long side of A4, and keep the aspect ratio of the image.
+    """
     objs: list[bytes] = []  # object k (1-based) = objs[k-1]
     kids = []
     for i, (jpeg, (w, h)) in enumerate(pages):
@@ -275,8 +325,10 @@ def write_pdf(pages: list[tuple[bytes, tuple[int, int]]], page_width_pt: float =
             + b"\nendstream"
         )
         kids.append(f"{page_no} 0 R")
-    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
-            f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()] + objs
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode(),
+    ] + objs
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for k, body in enumerate(objs, 1):

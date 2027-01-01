@@ -1,4 +1,4 @@
-"""A live run goes on after an error, and says plainly why it cannot start."""
+"""A live run continues after an error and reports clearly why it cannot start."""
 
 import json
 import socket
@@ -15,9 +15,9 @@ from calypso.pipeline import Pipeline
 
 
 class Camera:
-    """A live source: a new picture on every read, then Ctrl-C."""
+    """Live source that returns a new frame on every read and then raises KeyboardInterrupt."""
 
-    is_live, fps = True, 30.
+    is_live, fps = True, 30.0
 
     def __init__(self, pictures):
         self.left, self.released = pictures, False
@@ -72,7 +72,9 @@ def test_port_in_use_is_explained(camera, capsys):
 
 def test_failed_cleaning_job_is_dropped():
     from concurrent.futures import Future
+
     from calypso.settings import Settings
+
     pipe = Pipeline(Settings())
     broken = Future()
     broken.set_exception(ValueError("once"))
@@ -85,7 +87,13 @@ def test_failed_cleaning_job_is_dropped():
 
 def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
     from calypso import camera_id
-    names = [(0, "RealSense Depth"), (1, "RealSense with RGB"), (2, "MacBook Pro Camera"), (3, "Broken")]
+
+    names = [
+        (0, "RealSense Depth"),
+        (1, "RealSense with RGB"),
+        (2, "MacBook Pro Camera"),
+        (3, "Broken"),
+    ]
     monkeypatch.setattr(camera_id, "cameras", lambda: names)
     assert [camera_id.find_camera(n) for n in ("realsense", "macbook", "zoom")] == [1, 2, None]
     opened, answers = [], []
@@ -97,7 +105,7 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
             opened.append(self)
 
         def read(self):
-            time.sleep(.01)
+            time.sleep(0.01)
             if len(answers) == 5:
                 raise KeyboardInterrupt
             return super().read()
@@ -113,8 +121,11 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
         srv = start(s, history)
 
         def ask(path, **headers):
-            req = urllib.request.Request(f"http://localhost:{srv.port}{path}", headers=headers,
-                                         method="POST" if headers else "GET")
+            req = urllib.request.Request(
+                f"http://localhost:{srv.port}{path}",
+                headers=headers,
+                method="POST" if headers else "GET",
+            )
             try:
                 with urllib.request.urlopen(req, timeout=9) as r:
                     answers.append(json.loads(r.read())["now"])
@@ -124,17 +135,31 @@ def test_camera_is_changed_from_the_viewer(monkeypatch, capsys):
         def choose():
             page = f"http://localhost:{srv.port}"
             while srv.camera is None:
-                time.sleep(.01)
+                time.sleep(0.01)
             ask("/cameras.json")
             ask("/camera?id=2", Origin="http://evil.example")
             ask("/camera?id=2", Origin=page)
             ask("/camera?id=3", Origin=page)
             ask("/camera?id=99", Origin=page)
+
         threading.Thread(target=choose, daemon=True).start()
         return srv
 
     monkeypatch.setattr(capture, "open_source", open_camera)
     monkeypatch.setattr(cli, "start_server", start_and_choose)
-    cli.main(["--headless", "--no-segmenter", "--serve", "--host", "127.0.0.1", "--port", "0", "--source", "1"])
-    assert answers == [1, 403, 2, 2, 2]  # Reject cross-origin selection and retain the old camera when the replacement fails
+    cli.main(
+        [
+            "--headless",
+            "--no-segmenter",
+            "--serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--source",
+            "1",
+        ]
+    )
+    # Reject cross-origin selection and retain the old camera when the replacement fails
+    assert answers == [1, 403, 2, 2, 2]
     assert [c.spec for c in opened] == [1, 2] and all(c.released for c in opened)

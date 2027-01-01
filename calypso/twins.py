@@ -1,13 +1,8 @@
-"""Python twins of the C++ core kernels (core/src/kernels.cpp).
+"""Python equivalents of the C++ kernels in core/src/kernels.cpp.
 
-Each function here computes the same result as its C++ counterpart, written with NumPy
-and OpenCV. They have two jobs:
-
-  * reference: tests/test_native.py checks that C++ and Python agree;
-  * fallback: if the C++ core is not built (no compiler), Calypso uses these
-    instead. Everything works, only slower.
-
-Keep the maths identical when changing either side.
+Every function returns the same result as its C++ counterpart and uses NumPy and OpenCV. The
+functions are the reference for tests/test_native.py and the fallback for installations without a
+compiler. A change to one implementation must be made in both.
 """
 
 from __future__ import annotations
@@ -17,7 +12,7 @@ import numpy as np
 
 
 def _inward_normal(a, b, centre, unit_first: bool):
-    """A step of length 1 from the side a-b into the board."""
+    """Return the unit vector that points from side a-b into the board."""
     dx, dy = b[0] - a[0], b[1] - a[1]
     if unit_first:
         ln = np.sqrt(dx * dx + dy * dy) + 1e-6
@@ -36,7 +31,7 @@ def _inward_normal(a, b, centre, unit_first: bool):
 def side_support(
     gray: np.ndarray, quad: np.ndarray, offset: float, step: float, samples: int = 48
 ) -> np.ndarray:
-    """Fraction of points on each side where inside - outside >= step."""
+    """Return the share of samples on each side where inside minus outside is at least `step`."""
     q = np.asarray(quad, np.float32).astype(np.float64)
     h, w = gray.shape
     centre = q.mean(axis=0)
@@ -55,8 +50,10 @@ def side_support(
 
 
 def fit_line_huber(pts: np.ndarray, c: float = 1.0, iterations: int = 10) -> np.ndarray:
-    """Robust line fit: iteratively reweighted total least squares, Huber weights.
-    Returns (x0, y0, vx, vy)."""
+    """Fit a line by iteratively reweighted total least squares with Huber weights.
+
+    Return (x0, y0, vx, vy).
+    """
     p = np.asarray(pts, np.float64)
     wgt = np.ones(len(p))
     for it in range(iterations + 1):
@@ -76,8 +73,11 @@ def fit_line_huber(pts: np.ndarray, c: float = 1.0, iterations: int = 10) -> np.
 def refine_quad(
     gray: np.ndarray, quad: np.ndarray, search: int = 8, samples: int = 60, min_step: float = 8.0
 ) -> np.ndarray | None:
-    """Snap each side to the strongest inside-minus-outside step within +-search px along
-    its normal, Huber-fit a line, re-intersect. None when not trustworthy."""
+    """Move each side to the strongest brightness step within `search` pixels of its normal.
+
+    A line is fitted to each side and adjacent lines are intersected. Return None when the result is
+    unreliable.
+    """
     q = np.asarray(quad, np.float32).astype(np.float64)
     h, w = gray.shape
     centre = q.mean(axis=0)
@@ -119,7 +119,10 @@ def refine_quad(
 
 
 def hysteresis(values: np.ndarray, lo: int, hi: int) -> np.ndarray:
-    """Keep pixels >= lo 8-connected to a pixel >= hi. Returns a 255/0 mask."""
+    """Keep pixels of at least `lo` that are 8-connected to a pixel of at least `hi`.
+
+    Return a mask with the values 0 and 255.
+    """
     cand = (values >= lo).astype(np.uint8)
     n, lab = cv2.connectedComponents(cand, connectivity=8)
     keep = np.zeros(n, bool)
@@ -129,8 +132,10 @@ def hysteresis(values: np.ndarray, lo: int, hi: int) -> np.ndarray:
 
 
 def ink_alpha(norm: np.ndarray, sat_weight: float = 0.7) -> np.ndarray:
-    """Ink coverage 0..255: max(255 - min(B,G,R), sat_weight * (max - min)), with the same
-    8.8 fixed-point rounding as the C++ version."""
+    """Return ink coverage from 0 to 255: max(255 - min(B, G, R), sat_weight * (max - min)).
+
+    The 8.8 fixed-point rounding matches the C++ version.
+    """
     b, g, r = cv2.split(norm)
     mn = cv2.min(cv2.min(b, g), r)
     mx = cv2.max(cv2.max(b, g), r)
@@ -140,10 +145,19 @@ def ink_alpha(norm: np.ndarray, sat_weight: float = 0.7) -> np.ndarray:
     return cv2.max(cv2.subtract(np.full_like(mn, 255), mn), colourful)
 
 
-def compose(norm: np.ndarray, alpha: np.ndarray, gate: np.ndarray, t_floor: float,
-            t_full: float, gamma: float, mode: int = 0) -> np.ndarray:
-    """Cleaned board from normalised colour, ink coverage and the ink gate.
-    mode 0 colour, 1 mono, 2 dark. Same lookup tables as the C++ version."""
+def compose(
+    norm: np.ndarray,
+    alpha: np.ndarray,
+    gate: np.ndarray,
+    t_floor: float,
+    t_full: float,
+    gamma: float,
+    mode: int = 0,
+) -> np.ndarray:
+    """Draw the ink on a uniform board from normalised colour, ink coverage and the ink mask.
+
+    `mode` is 0 for colour, 1 for mono and 2 for dark. The lookup tables match the C++ version.
+    """
     f32 = np.float32
     span = max(f32(t_full) - f32(t_floor), f32(1e-4))
     levels = np.arange(256, dtype=f32) / f32(255)
@@ -172,13 +186,26 @@ def compose(norm: np.ndarray, alpha: np.ndarray, gate: np.ndarray, t_floor: floa
 
 
 def range_over_frames(stack: np.ndarray) -> np.ndarray:
-    """Per-pixel max - min over a stack of grey frames."""
+    """Return the maximum minus the minimum of every pixel over a stack of grey frames."""
     return (stack.max(axis=0) - stack.min(axis=0)).astype(np.uint8)
 
 
-def stable_update(board, board_raw, cleaned, small, ys, xs, ys_s, xs_s, skip, objects,
-                  still, n_object: int, diff_thresh: float) -> int:
-    """Copy still grid cells of `cleaned` into `board` (in place). Returns cells copied."""
+def stable_update(
+    board,
+    board_raw,
+    cleaned,
+    small,
+    ys,
+    xs,
+    ys_s,
+    xs_s,
+    skip,
+    objects,
+    still,
+    n_object: int,
+    diff_thresh: float,
+) -> int:
+    """Copy stationary grid cells of `cleaned` into `board` in place. Return the number copied."""
     gy, gx = skip.shape
     copied = 0
     for j in range(gy):
@@ -194,7 +221,8 @@ def stable_update(board, board_raw, cleaned, small, ys, xs, ys_s, xs_s, skip, ob
             if objects[j, i] and still[j, i] < n_object:
                 continue
             board[y0:y1, x0:x1] = new
-            board_raw[ys_s[j]:ys_s[j + 1], xs_s[i]:xs_s[i + 1]] = \
-                small[ys_s[j]:ys_s[j + 1], xs_s[i]:xs_s[i + 1]]
+            board_raw[ys_s[j] : ys_s[j + 1], xs_s[i] : xs_s[i + 1]] = small[
+                ys_s[j] : ys_s[j + 1], xs_s[i] : xs_s[i + 1]
+            ]
             copied += 1
     return copied

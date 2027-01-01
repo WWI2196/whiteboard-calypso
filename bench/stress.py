@@ -1,14 +1,15 @@
-"""Robustness of board finding on hard synthetic scenes (for the report).
+"""Robustness of board detection on difficult rendered scenes.
 
-    uv run python bench/stress.py         # prints Markdown tables, writes bench/stress.md
+    uv run python bench/stress.py         # writes bench/stress.md
 
-1. Named hard scenes (steep angle, pale wall, people covering corners).
-2. A random sweep of 40 scenes (angle 0-60 degrees, wall brightness, people).
-3. Far camera: the same board ever smaller in the frame, normal vs far mode.
-4. Busy rooms (doors, posters, windows, frames, shelves), with and without board-likeness.
-5. Hard conditions: low light, motion blur, and a dim busy room with a person walking in.
-Errors are the largest corner error in pixels; a find counts as correct under 15 px
-(1.5% of the board width at 1080p).
+1. Selected scenes: steep angle, pale wall and people in front of corners.
+2. 40 random scenes: 0 to 60 degrees, different wall brightness and people.
+3. Distant boards of decreasing size, in normal and far mode.
+4. Furnished rooms, with and without the board likeness measure.
+5. Low light, motion blur and a dim room with a person who walks in.
+
+The error is the largest corner error in pixels. A detection is correct below 15 px, which is 1.5%
+of the board width at 1080p.
 """
 
 from __future__ import annotations
@@ -22,8 +23,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tests"))
 
 from calypso.detect import BoardFinder  # noqa: E402
-from scenes import (MODEL, PERSON_CORNER, QUAD_30, QUAD_55, TWO_PEOPLE, busy_room,  # noqa: E402
-                    corner_error, render)
+from scenes import (  # noqa: E402
+    MODEL,
+    PERSON_CORNER,
+    QUAD_30,
+    QUAD_55,
+    TWO_PEOPLE,
+    busy_room,  # noqa: E402
+    corner_error,
+    render,
+)
 
 FINDERS = {
     "Edges (no markers)": lambda: BoardFinder("edges"),
@@ -34,28 +43,35 @@ FINDERS = {
 
 
 def run_finder(name, sc):
+    """Return the corner error of one search, or None if nothing was found."""
     det = FINDERS[name]().find(sc.frame)
     if det is None:
         return None
     if name == "Markers, all 4 needed":  # Without a board model, use the outer marker corners
         import cv2
+
         q = 20
-        ref = cv2.perspectiveTransform(np.float32([[q, q], [1200 - q, q], [1200 - q, 900 - q], [q, 900 - q]])
-                                       .reshape(-1, 1, 2), sc.H).reshape(4, 2)
+        ref = cv2.perspectiveTransform(
+            np.float32([[q, q], [1200 - q, q], [1200 - q, 900 - q], [q, 900 - q]]).reshape(
+                -1, 1, 2
+            ),
+            sc.H,
+        ).reshape(4, 2)
         return corner_error(det.corners, ref)
     return corner_error(det.corners, sc.corners)
 
 
 def fmt(e):
+    """Format a corner error."""
     return "FAIL" if e is None or e > 15 else f"{e:.1f} px"
 
 
 def sweep_with_tracking(n_scenes: int = 40, frames_with_person: int = 30):
-    """The live case: the board is seen clearly first, then a person walks in front.
+    """Compare the finder with the tracker when a person walks in front of a visible board.
 
-    Same random scenes as the sweep, every one with a person this time. Edges only (no
-    markers), which is the hard case. We compare the finder alone on the person frames
-    with the full Tracker, which locked on the clear view first."""
+    The random scenes are used without markers and always include a person. The tracker locks on the
+    clear view first. The finder processes only the frames with the person.
+    """
     from calypso.track import Tracker
 
     rng = np.random.default_rng(7)
@@ -66,7 +82,12 @@ def sweep_with_tracking(n_scenes: int = 40, frames_with_person: int = 30):
         wq = 520 * np.cos(np.radians(ang))
         hq = rng.uniform(330, 420)
         tilt = rng.uniform(0.0, 0.25) * hq
-        quad = [[cx - wq, cy - hq + tilt], [cx + wq, cy - hq - tilt], [cx + wq, cy + hq + tilt], [cx - wq, cy + hq - tilt]]
+        quad = [
+            [cx - wq, cy - hq + tilt],
+            [cx + wq, cy - hq - tilt],
+            [cx + wq, cy + hq + tilt],
+            [cx - wq, cy + hq - tilt],
+        ]
         wall = int(rng.choice([60, 90, 140, 200]))
         person = [(rng.uniform(450, 900), 900, rng.uniform(150, 260), rng.uniform(300, 420))]
         clear = render(quad, wall=wall, markers=False, seed=k)
@@ -81,17 +102,28 @@ def sweep_with_tracking(n_scenes: int = 40, frames_with_person: int = 30):
             d = finder.find(busy.frame, prior=t.corners)
             t.update(d.corners if d else None)
         tracked += t.corners is not None and corner_error(t.corners, busy.corners) < 15
-    return ["", f"### A person walks in after the board was found ({n_scenes} scenes, edges only)", "",
-            f"Lock on a clear view, then {frames_with_person} frames with a person in front.", "",
-            "| | Board correct after the person walks in |", "|---|---:|",
-            f"| Finder alone (no history) | {alone}/{n_scenes} |",
-            f"| Finder + tracker (fixed camera) | {tracked}/{n_scenes} |"]
+    return [
+        "",
+        f"### A person walks in after the board was found ({n_scenes} scenes, edges only)",
+        "",
+        f"Lock on a clear view, then {frames_with_person} frames with a person in front.",
+        "",
+        "| | Board correct after the person walks in |",
+        "|---|---:|",
+        f"| Finder alone (no history) | {alone}/{n_scenes} |",
+        f"| Finder + tracker (fixed camera) | {tracked}/{n_scenes} |",
+    ]
 
 
 def busy_rooms(n: int = 60):
+    """Evaluate furnished rooms with and without the board likeness measure."""
     import calypso.detect.edges as E
+
     orig, rows = E.board_likeness, []
-    for label, fn in (("Edges, without board-likeness", lambda *a, **k: 1.0), ("Edges (Calypso)", orig)):
+    for label, fn in (
+        ("Edges, without board-likeness", lambda *a, **k: 1.0),
+        ("Edges (Calypso)", orig),
+    ):
         E.board_likeness = fn
         ok = 0
         for k in range(n):
@@ -101,8 +133,14 @@ def busy_rooms(n: int = 60):
             ok += d is not None and corner_error(d.corners, sc.corners) < 15
         rows.append(f"| {label} | {ok}/{n} |")
     E.board_likeness = orig
-    return ["", f"### Busy rooms: {n} random rooms with 2-4 look-alike objects (no markers)", "",
-            "| Finder | Found within 15 px |", "|---|---:|", *rows]
+    return [
+        "",
+        f"### Busy rooms: {n} random rooms with 2-4 look-alike objects (no markers)",
+        "",
+        "| Finder | Found within 15 px |",
+        "|---|---:|",
+        *rows,
+    ]
 
 
 HARD = {
@@ -115,10 +153,19 @@ HARD = {
 
 
 def hard_conditions(n: int = 30):
-    finders = {"Edges": lambda: BoardFinder("edges"), "Markers + model": lambda: BoardFinder("aruco", MODEL),
-               "Auto": lambda: BoardFinder("auto", MODEL)}
-    out = ["", f"### Hard conditions, busy rooms ({n} scenes each, single frames)", "",
-           "| Condition | " + " | ".join(finders) + " |", "|---|" + "---:|" * len(finders)]
+    """Evaluate low light and motion blur."""
+    finders = {
+        "Edges": lambda: BoardFinder("edges"),
+        "Markers + model": lambda: BoardFinder("aruco", MODEL),
+        "Auto": lambda: BoardFinder("auto", MODEL),
+    }
+    out = [
+        "",
+        f"### Hard conditions, busy rooms ({n} scenes each, single frames)",
+        "",
+        "| Condition | " + " | ".join(finders) + " |",
+        "|---|" + "---:|" * len(finders),
+    ]
     for label, kw in HARD.items():
         ok = dict.fromkeys(finders, 0)
         for k in range(n):
@@ -132,8 +179,9 @@ def hard_conditions(n: int = 30):
 
 
 def dim_room_walk_in(n: int = 30):
-    """Dim busy room, no markers: lock on the empty board, then a person walks in front."""
+    """Lock on a clear board in a dim furnished room, then add a person in front."""
     from calypso.track import Tracker
+
     alone = tracked = 0
     for k in range(n):
         q, items, wall = busy_room(700 + k)
@@ -152,12 +200,19 @@ def dim_room_walk_in(n: int = 30):
         tracked += t.corners is not None and corner_error(t.corners, sc.corners) < 15
         d = BoardFinder("edges").find(sc.frame)
         alone += d is not None and corner_error(d.corners, sc.corners) < 15
-    return ["", f"### Dim busy room, a person walks in after the lock ({n} scenes, no markers)", "",
-            "| | Board correct at the end |", "|---|---:|",
-            f"| Finder alone | {alone}/{n} |", f"| Finder + tracker | {tracked}/{n} |"]
+    return [
+        "",
+        f"### Dim busy room, a person walks in after the lock ({n} scenes, no markers)",
+        "",
+        "| | Board correct at the end |",
+        "|---|---:|",
+        f"| Finder alone | {alone}/{n} |",
+        f"| Finder + tracker | {tracked}/{n} |",
+    ]
 
 
 def main():
+    """Run all evaluations and write the report."""
     out = []
     named = {
         "30 degrees": dict(corners=QUAD_30),
@@ -166,8 +221,12 @@ def main():
         "Person covering a corner": dict(corners=QUAD_30, people=PERSON_CORNER),
         "Two people, two corners": dict(corners=QUAD_30, people=TWO_PEOPLE),
     }
-    out += ["### Hard scenes (largest corner error)", "",
-            "| Scene | " + " | ".join(FINDERS) + " |", "|---|" + "---:|" * len(FINDERS)]
+    out += [
+        "### Hard scenes (largest corner error)",
+        "",
+        "| Scene | " + " | ".join(FINDERS) + " |",
+        "|---|" + "---:|" * len(FINDERS),
+    ]
     for label, kw in named.items():
         sc = render(**kw)
         out.append(f"| {label} | " + " | ".join(fmt(run_finder(n, sc)) for n in FINDERS) + " |")
@@ -181,20 +240,36 @@ def main():
         wq = 520 * np.cos(np.radians(ang))
         hq = rng.uniform(330, 420)
         tilt = rng.uniform(0.0, 0.25) * hq
-        quad = [[cx - wq, cy - hq + tilt], [cx + wq, cy - hq - tilt], [cx + wq, cy + hq + tilt], [cx - wq, cy + hq - tilt]]
+        quad = [
+            [cx - wq, cy - hq + tilt],
+            [cx + wq, cy - hq - tilt],
+            [cx + wq, cy + hq + tilt],
+            [cx - wq, cy + hq - tilt],
+        ]
         people = [(rng.uniform(550, 750), 900, 170, 330)] if rng.random() < 0.4 else None
         sc = render(quad, wall=int(rng.choice([60, 90, 140, 200])), people=people, seed=k)
         for n in FINDERS:
             e = run_finder(n, sc)
             ok[n] += e is not None and e < 15
-    out += ["", f"### Random sweep: {N} scenes (0-60 degrees, 4 wall shades, 40% with a person)", "",
-            "Single frames, no history: the finder alone.", "",
-            "| Detector | Found within 15 px |", "|---|---:|"]
+    out += [
+        "",
+        f"### Random sweep: {N} scenes (0-60 degrees, 4 wall shades, 40% with a person)",
+        "",
+        "Single frames, no history: the finder alone.",
+        "",
+        "| Detector | Found within 15 px |",
+        "|---|---:|",
+    ]
     out += [f"| {n} | {ok[n]}/{N} |" for n in FINDERS]
     out += sweep_with_tracking()
 
-    out += ["", "### Far camera: board ever smaller in a 1920x1080 frame (no markers)", "",
-            "| Board width | Share of frame | Normal mode | Far mode |", "|---:|---:|---:|---:|"]
+    out += [
+        "",
+        "### Far camera: board ever smaller in a 1920x1080 frame (no markers)",
+        "",
+        "| Board width | Share of frame | Normal mode | Far mode |",
+        "|---:|---:|---:|---:|",
+    ]
     for bw in [700, 500, 380, 300, 240, 190, 150, 120]:
         res = {"n": 0, "f": 0}
         for k in range(5):
@@ -202,7 +277,12 @@ def main():
             cx, cy = r2.uniform(500, 1400), r2.uniform(350, 700)
             hw, hh = bw / 2 * np.cos(np.radians(30)), bw * 0.75 / 2
             t = 0.12 * hh
-            quad = [[cx - hw, cy - hh + t], [cx + hw, cy - hh - t], [cx + hw, cy + hh + t], [cx - hw, cy + hh - t]]
+            quad = [
+                [cx - hw, cy - hh + t],
+                [cx + hw, cy - hh - t],
+                [cx + hw, cy + hh + t],
+                [cx - hw, cy + hh - t],
+            ]
             sc = render(quad, markers=False, blur=0.8, seed=k)
             for key, far in (("n", False), ("f", True)):
                 d = BoardFinder("edges", far=far).find(sc.frame)

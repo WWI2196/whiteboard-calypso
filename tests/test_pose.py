@@ -12,8 +12,9 @@ SIZE = (1920, 1080)
 
 
 def true_angle(yaw, pitch):
-    """Angle between the board normal R[:, 2] and the optical axis (board centred on it)."""
+    """Return the angle between the board normal R[:, 2] and the optical axis."""
     import cv2
+
     R, _ = cv2.Rodrigues(np.array([np.radians(pitch), np.radians(yaw), 0.0]))
     return np.degrees(np.arccos(abs(R[2, 2])))
 
@@ -46,7 +47,8 @@ def test_no_board_size_gives_angle_but_no_distance():
 @pytest.mark.parametrize("yaw", [30, 50])
 @pytest.mark.parametrize("markers", [True, False])
 def test_pipeline_reports_the_viewing_angle(yaw, markers):
-    from scenes import BOARD_W, MARKER, MARGIN
+    from scenes import BOARD_W, MARGIN, MARKER
+
     corners = camera_corners(yaw, 8, distance_cm=260, board_cm=(120, 90))
     s = load("classroom")
     if markers:

@@ -1,3 +1,5 @@
+"""Measurement of processed and delivered frames."""
+
 import numpy as np
 import pytest
 
@@ -10,7 +12,7 @@ def _run(step, camera=30, seconds=3):
     """Process every `step`-th frame of the camera."""
     m = DeviceMeter()
     for fid in range(0, camera * seconds + 1, step):
-        m.update(fid, {"detect": 4., "clean": 9., "total": 14.}, now=fid / camera, cpu=0.)
+        m.update(fid, {"detect": 4.0, "clean": 9.0, "total": 14.0}, now=fid / camera, cpu=0.0)
     return m
 
 
@@ -29,8 +31,8 @@ def test_slow_camera_is_not_blamed_on_the_computer():
 
 def test_reconnected_camera_and_pause_start_a_new_measurement():
     m = _run(1)
-    m.update(2, {"total": 1.}, now=3.1, cpu=0.)    # ids restart
-    m.update(400, {"total": 1.}, now=60., cpu=0.)  # long pause
+    m.update(2, {"total": 1.0}, now=3.1, cpu=0.0)  # ids restart
+    m.update(400, {"total": 1.0}, now=60.0, cpu=0.0)  # long pause
     assert m.level == "Good" and m.camera_fps == pytest.approx(30, abs=1)
 
 

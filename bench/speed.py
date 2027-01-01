@@ -1,9 +1,8 @@
-"""Speed of each stage, C++ core vs pure Python, on a 1920x1080 synthetic frame.
+"""Speed of every stage with the C++ core and in pure Python, on a rendered 1920x1080 frame.
 
-    uv run python bench/speed.py            # prints a Markdown table, writes bench/speed.md
+    uv run python bench/speed.py            # writes bench/speed.md
 
-Runs itself twice (once with CALYPSO_PURE_PYTHON=1) because the backend is chosen when
-Calypso is imported.
+The script starts itself once per backend, because the backend is selected on import.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ sys.path.insert(0, str(HERE.parent / "tests"))
 
 
 def measure() -> dict:
+    """Return the duration of every stage in milliseconds."""
     import cv2
     import numpy as np
 
@@ -29,12 +29,13 @@ def measure() -> dict:
     from calypso.native import BACKEND, kernels
     from calypso.occlusion import StableBoard
     from calypso.pipeline import Pipeline
-    from calypso.settings import load
     from calypso.quality import measure as board_quality
+    from calypso.settings import load
     from calypso.track import warp_board
     from scenes import BOARD_H, BOARD_W, MARGIN, MARKER, QUAD_30, render
 
     def t(fn, n=40):
+        """Return the mean duration of a call in milliseconds, from the fastest of three rounds."""
         for _ in range(3):
             fn()
         best = []
@@ -66,6 +67,7 @@ def measure() -> dict:
     out["Clean, colour (1600x1200)"] = t(lambda: cleaner(board, preset="colour"))
     out["Clean, dark mode"] = t(lambda: cleaner(board, preset="dark"))
     from calypso.enhance import board_lighting
+
     alpha = kernels.ink_alpha(cv2.divide(board, board_lighting(board), scale=255), 0.7)
     out["  ink gating (hysteresis)"] = t(lambda: kernels.hysteresis(alpha, 17, 34))
     times = iter(np.arange(1, 1000) * 0.2)
@@ -81,6 +83,7 @@ def measure() -> dict:
         lambda: pipe.process(frames[(i := next(k)) % 6], now=i / 30), n=24
     )
     from calypso.occlusion import ghost_overlay
+
     mask = np.zeros(board.shape[:2], bool)
     cv2.ellipse(mask.view(np.uint8), (700, 900), (220, 420), 0, 0, 360, 1, -1)
     out["  translucent presenter"] = t(
@@ -96,7 +99,7 @@ def measure() -> dict:
         ]
         k2 = iter(range(10_000))
         out[f"Whole frame, {label}, person walking"] = t(
-            lambda: p2.process(fr2[(i := next(k2)) % 12], now=i / 30), n=24
+            lambda p=p2, fr=fr2, k=k2: p.process(fr[(i := next(k)) % 12], now=i / 30), n=24
         )
     # One sampled small-board update, including alignment and enlargement.
     sheet = cv2.resize(board, (300, 200), interpolation=cv2.INTER_AREA)
@@ -121,19 +124,29 @@ def measure() -> dict:
 
 
 def main():
+    """Measure both backends and write the table."""
     if "--json" in sys.argv:
         print(json.dumps(measure()))
         return
     res = {}
     for mode, env in (("c++", {}), ("python", {"CALYPSO_PURE_PYTHON": "1"})):
-        p = subprocess.run([sys.executable, __file__, "--json"], capture_output=True, text=True,
-                           env={**os.environ, **env}, check=True)
+        p = subprocess.run(
+            [sys.executable, __file__, "--json"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+            check=True,
+        )
         res[mode] = json.loads(p.stdout.strip().splitlines()[-1])
     if res["c++"]["backend"] != "c++":
         print("warning: the C++ core is not built, both columns are pure Python")
     rows = [k for k in res["c++"] if k != "backend"]
-    lines = [f"Machine: {platform.machine()} {platform.system()}, Python {platform.python_version()}",
-             "", "| Stage | C++ core (ms) | Pure Python (ms) | Speed-up |", "|---|---:|---:|---:|"]
+    lines = [
+        f"Machine: {platform.machine()} {platform.system()}, Python {platform.python_version()}",
+        "",
+        "| Stage | C++ core (ms) | Pure Python (ms) | Speed-up |",
+        "|---|---:|---:|---:|",
+    ]
     for k in rows:
         a, b = res["c++"][k], res["python"][k]
         lines.append(f"| {k} | {a:.1f} | {b:.1f} | {b / a:.1f}x |")

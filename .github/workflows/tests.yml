@@ -1,0 +1,71 @@
+# Test the native backend and its Python equivalents on Linux, macOS and Windows.
+# A separate job verifies installation without a compiler.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - name: Build the C++ core and install
+        run: uv sync --locked
+      - name: C++ core is in use
+        shell: bash
+        run: |
+          uv run calypso info | tee info.txt
+          grep -q "core backend: c++" info.txt
+      - name: Tests (C++ core)
+        run: uv run poe test
+      - name: Tests (pure Python twins)
+        run: uv run poe test-py
+
+  no-compiler:
+    name: windows-latest / no C++ core
+    runs-on: windows-latest
+    env:
+      UV_NO_GROUP: fast    # see "No compiler" in the README
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Smoke test desktop launcher and Windows backend import
+        shell: cmd
+        run: |
+          call Start-Calypso.cmd info || exit /b 1
+          .venv-win\Scripts\python.exe -c "from cv2_enumerate_cameras import enumerate_cameras; import cv2; print(enumerate_cameras(cv2.CAP_MSMF))"
+      - run: uv sync --locked
+      - name: Falls back to Python
+        shell: bash
+        run: |
+          uv run poe info | tee info.txt
+          grep -q "core backend: python" info.txt
+      - run: uv run poe test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and check the local camera service
+        run: |
+          docker compose up --build --wait
+          curl --fail http://127.0.0.1:8000/health
+          docker compose exec -T calypso python -c "from calypso.native import BACKEND; assert BACKEND == 'c++'"
+      - if: always()
+        run: docker compose down

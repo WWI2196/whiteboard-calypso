@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Calypso · Local camera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#243333;background:#f2f4f4;font:15px system-ui}
+header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:white;padding:15px 3vw;border-bottom:1px solid #dae0de}
+strong{font-size:19px;letter-spacing:-.5px}nav{margin-left:auto}button,select{font:inherit;color:inherit;background:white;border:1px solid #c1cdca;padding:8px 14px;border-radius:6px;max-width:55vw}
+button{cursor:pointer}button:disabled{opacity:.55}#start{background:#006961;color:white;border-color:#006961}
+main{margin:3vh 3vw;display:grid;gap:2vw;grid-template-columns:1fr minmax(240px,23vw)}
+figure{margin:0}figcaption{display:flex;justify-content:space-between;margin-bottom:10px;font-weight:600}
+section,video{border-radius:7px;border:1px solid #d6dedc;background:white;width:100%}
+section{display:grid;place-items:center;height:calc(90vh - 108px);min-height:300px;overflow:hidden}
+img{width:100%;height:100%;object-fit:contain;min-height:0}
+video{background:#202625;aspect-ratio:16/9;object-fit:contain}p,output{color:#536660;line-height:1.5;font-weight:400}#tip{max-width:32em;padding:24px;text-align:center}
+@media(max-width:740px){main{grid-template-columns:1fr;gap:20px}section{height:46vh}video{max-height:26vh}nav{margin:0}}
+</style>
+<header><strong>Calypso</strong> Local preview<nav>
+<select id="source" aria-label="Camera"><option value="">Default camera</option></select>
+<button id="start">Start camera</button><button id="stop" disabled>Stop</button></nav></header>
+<main><figure><figcaption>Whiteboard <output id="status">Ready</output></figcaption>
+<section><p id="tip">Start the camera and fit the four edges of the whiteboard in the camera view.</p>
+<img id="board" hidden alt="Live corrected whiteboard"></section></figure>
+<figure><figcaption>Camera</figcaption><video id="feed" muted playsinline autoplay></video>
+<p id="details">Frames are processed locally. Audio is off.</p></figure></main>
+<script>
+const $=id=>document.getElementById(id);
+const feed=$('feed'), source=$('source'), board=$('board'), tip=$('tip'), canvas=document.createElement('canvas');
+let session='', url='';
+function hideBoard(){
+  board.hidden=true; tip.hidden=false;
+  if(url) URL.revokeObjectURL(url);
+  url=''; board.removeAttribute('src');
+}
+function stop(message='Camera stopped'){
+  const previous=session; session='';
+  feed.srcObject?.getTracks().forEach(t=>t.stop()); feed.srcObject=null;
+  if(previous) fetch('/stop',{method:'POST',headers:{'X-Capture':previous},keepalive:true}).catch(()=>{});
+  hideBoard(); $('start').disabled=false; $('stop').disabled=true; source.disabled=false;
+  $('status').textContent='Stopped'; tip.textContent=message;
+}
+async function start(){
+  stop('Allow camera access, then keep all four edges visible.');
+  if(!navigator.mediaDevices?.getUserMedia) return stop('Open http://localhost:8000 in Chrome or Edge to enable camera access.');
+  const id=session=crypto.randomUUID();
+  $('start').disabled=source.disabled=true; $('stop').disabled=false; $('status').textContent='Starting';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{
+      deviceId:source.value?{exact:source.value}:undefined,width:{ideal:1920},height:{ideal:1080}}});
+    if(session!==id){stream.getTracks().forEach(t=>t.stop());return}
+    feed.srcObject=stream; await feed.play();
+    const cameras=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    if(session!==id)return;
+    source.replaceChildren(...cameras.map((d,i)=>new Option(d.label||'Camera '+(i+1),d.deviceId)));
+    const track=stream.getVideoTracks()[0];source.value=track.getSettings().deviceId;source.disabled=false;
+    track.onended=()=>{if(session===id)stop('Camera disconnected. Reconnect and start again.')};
+    tip.textContent='Finding the board. Keep all four edges visible.';
+    while(session===id){
+      const scale=Math.min(1,1920/Math.max(feed.videoWidth,feed.videoHeight));
+      const w=Math.round(feed.videoWidth*scale),h=Math.round(feed.videoHeight*scale);
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+      canvas.getContext('2d').drawImage(feed,0,0,w,h);
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.96));
+      if(session!==id)return;
+      const response=await fetch('/frame',{method:'POST',headers:{'X-Capture':id},body:blob});
+      if(session!==id)return;
+      if(!response.ok) throw Error('Local processor returned '+response.status);
+      $('status').textContent=response.headers.get('X-Board-State');
+      $('details').textContent=w+' × '+h+' · Processed locally · Audio off';
+      if(response.status===204)hideBoard();
+      else{
+        const image=await response.blob();if(session!==id)return;
+        if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(image);
+        board.src=url;board.hidden=false;tip.hidden=true;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+  }catch(e){if(session===id)stop(e.name==='NotAllowedError'?'Allow camera access in site settings and try again.':e.message)}
+}
+$('start').onclick=start;$('stop').onclick=()=>stop();source.onchange=start;
+window.addEventListener('pagehide',()=>stop());
+</script></html>

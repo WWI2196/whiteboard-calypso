@@ -1,0 +1,25 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "calypso-core"
+version = "0.1.0"
+description = "Calypso C++ core: per-frame whiteboard vision kernels (nanobind)"
+requires-python = ">=3.11"
+license = "MIT"
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+build-dir = "build/{wheel_tag}"
+cmake.build-type = "Release"
+wheel.packages = ["calypso_core"]
+
+# Rebuild when any C++ source changes (uv otherwise reuses the cached build).
+[tool.uv]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "CMakeLists.txt" },
+  { file = "src/**/*.cpp" },
+  { file = "include/**/*.hpp" },
+]

@@ -1,0 +1,82 @@
+[project]
+name = "calypso"
+version = "0.1.0"
+description = "Calypso: point any camera at any whiteboard and get a clean, live, person-free copy"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "opencv-contrib-python>=4.10",   # same package mediapipe uses: one cv2, no clash
+  "numpy>=1.26",
+  "cv2-enumerate-cameras==1.4.0 ; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+# Optional pretrained MediaPipe segmentation. StableBoard handles occlusion without the model.
+person = ["mediapipe>=0.10.14"]
+
+[project.scripts]
+calypso = "calypso.cli:main"
+
+[dependency-groups]
+# uv sync builds the C++ backend by default. Set UV_NO_GROUP=fast to use the
+# Python implementations on systems without a compiler.
+fast = ["calypso-core"]
+dev = ["pytest>=8", "poethepoet>=0.49"]   # poe: the task runner, `uv run poe` lists the tasks
+
+[tool.uv]
+default-groups = ["fast", "dev"]
+
+[tool.uv.sources]
+calypso-core = { path = "core" }
+
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["calypso"]
+
+# Run tasks with `uv run poe <task>`. Arguments after the task name are passed through.
+[tool.poe.tasks]
+# Setup
+install = { sequence = [{ cmd = "uv sync --inexact" }, { ref = "info" }], help = "Install or update everything (builds the C++ core) and check it" }
+install-person = { sequence = [{ cmd = "uv sync --inexact --extra person" }, { cmd = "calypso models" }], help = "Add MediaPipe person segmentation and download its model" }
+info = { cmd = "calypso info", help = "Show versions and which core is active (c++ or python)" }
+requirements = { sequence = [
+  { cmd = "uv export --frozen --format requirements-txt --no-hashes --no-default-groups -o requirements.txt" },
+  { cmd = "uv export --frozen --format requirements-txt --no-hashes -o requirements-dev.txt" },
+  { cmd = "uv export --frozen --format requirements-txt --no-hashes --no-default-groups --extra person -o requirements-person.txt" },
+], env = { UV_NO_GROUP = "" }, help = "Rewrite requirements*.txt from uv.lock (run after changing dependencies)" }
+
+package = { shell = "mkdir -p dist && git archive --prefix=Calypso/models/ --add-file=models/selfie_multiclass_256x256.tflite --prefix=Calypso/ -o dist/Calypso-Windows.zip HEAD", help = "dist/Calypso-Windows.zip: copy to a Windows PC, unzip, open Start-Calypso.cmd (run on macOS or Linux)" }
+
+# Checks
+test = { cmd = "pytest", help = "Run the tests" }
+test-py = { cmd = "pytest", env = { CALYPSO_PURE_PYTHON = "1" }, help = "Run the tests on the pure-Python twins" }
+check = { sequence = [{ ref = "info" }, { ref = "test" }, { ref = "test-py" }], help = "Everything CI checks: core, tests, pure-Python tests" }
+
+# Live use
+live = { cmd = "calypso", help = "Live view from camera 0 (add flags, e.g. --board 180x120 --source 1)" }
+serve = { cmd = "calypso --serve", help = "Live view plus the web viewer for phones" }
+vr-usb = { cmd = "calypso --serve --host 127.0.0.1 --preset vr", help = "Local VR viewer for USB port forwarding or Mac rehearsal" }
+vr = { cmd = "calypso --serve --cert cert.pem --key key.pem --preset vr", help = "Live markerless whiteboard in colour over HTTPS (needs `poe cert` once)" }
+cert = { cmd = "openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=calypso -keyout key.pem -out cert.pem", help = "Make cert.pem and key.pem for HTTPS (VR over Wi-Fi)" }
+sheets = { sequence = [{ cmd = "calypso markers" }, { cmd = "calypso calibrate --sheet charuco.png" }], help = "Write the marker sheet and the calibration sheet to print" }
+calibrate = { cmd = "calypso calibrate --out camera.json", help = "Calibrate the camera with the printed ChArUco sheet -> camera.json" }
+export = { cmd = "calypso export", help = "Lecture PDF from a clip: poe export --source clip.mp4 --pdf lecture.pdf" }
+
+# Test clips
+record = { cmd = "calypso record --out clips/${clip} --seconds ${seconds}", help = "Record a test clip: poe record 01_baseline.mp4", args = [
+  { name = "clip", positional = true, required = true, help = "file name from clips/clips.toml" },
+  { name = "seconds", default = "40", help = "length in seconds" },
+] }
+mark = { cmd = "calypso mark clips/${clip}", help = "Click the true corners of a clip: poe mark 01_baseline.mp4", args = [
+  { name = "clip", positional = true, required = true, help = "file name from clips/clips.toml" },
+] }
+runs = { cmd = "python bench/runs.py", help = "Results table of all clips -> bench/runs.md and logs/" }
+runs-demo = { cmd = "python bench/runs.py --demo --table logs/demo/runs.md", help = "The results table on 3 synthetic clips (no camera needed) -> logs/demo/runs.md" }
+bench = { sequence = [{ cmd = "python bench/speed.py" }, { cmd = "python bench/profile.py" }, { cmd = "python bench/stress.py" }], help = "Speed, per-stage profile and stress benchmarks -> bench/*.md" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

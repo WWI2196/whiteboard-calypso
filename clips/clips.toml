@@ -1,0 +1,113 @@
+# Test clip conditions and reference corners. Field definitions are in calypso/clips.py.
+# Record the listed clips locally with `uv run poe record 01_baseline.mp4`, or add your own entries.
+
+[[clip]]
+file = "01_baseline.mp4"
+angle = 30
+distance_m = 2
+lighting = "ceiling light"
+person = "none"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "camera on the left, nobody in front"
+
+[[clip]]
+file = "02_writing_walking.mp4"
+angle = 30
+distance_m = 2
+lighting = "ceiling light"
+person = "writing, walking past"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "one line written, one word wiped, three walks past"
+
+[[clip]]
+file = "03_standing_still.mp4"
+angle = 45
+distance_m = 2
+lighting = "ceiling light"
+person = "standing still"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "hides a third of the board for 20 s"
+
+[[clip]]
+file = "04_steep_angle.mp4"
+angle = 60
+distance_m = 2
+lighting = "ceiling light"
+person = "none"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "steep angle"
+
+[[clip]]
+file = "05_dim_room.mp4"
+angle = 30
+distance_m = 2
+lighting = "one lamp"
+person = "writing"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "ceiling light off"
+
+[[clip]]
+file = "06_daylight_other_side.mp4"
+angle = 30
+distance_m = 3
+lighting = "daylight"
+person = "writing"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "camera on the right"
+
+[[clip]]
+file = "07_glare.mp4"
+angle = 30
+distance_m = 2
+lighting = "lamp reflected on the board"
+person = "writing"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "the reflection lies on some of the words"
+
+[[clip]]
+file = "08_other_person.mp4"
+angle = 45
+distance_m = 2
+lighting = "ceiling light"
+person = "somebody else, writing, walking"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "another person in other clothes, not rehearsed"
+
+[[clip]]
+file = "09_start_in_front.mp4"
+angle = 30
+distance_m = 2
+lighting = "ceiling light"
+person = "in front from the start"
+markers = false
+preset = "vr"
+segmenter = true
+expect_fail = true
+notes = "known weak spot: the outline can be wrong until they step aside"
+
+[[clip]]
+file = "10_lecture_room.mp4"
+angle = 30
+distance_m = 4
+lighting = "lecture room"
+person = "writing, walking past"
+markers = false
+preset = "vr"
+segmenter = true
+notes = "another room and board, seen in the headset"
